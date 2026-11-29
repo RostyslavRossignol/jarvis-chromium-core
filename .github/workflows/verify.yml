@@ -43,7 +43,8 @@ jobs:
           $chrome = Get-ChildItem core -Recurse -Filter chrome.exe | Select-Object -First 1
           "CHROME=$($chrome.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PACKAGE=$($zip.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
-          & $chrome.FullName --version
+          # chrome.exe --version prints nothing on Windows (it would start a browser): read the file's own version instead.
+          Write-Host "chrome.exe $($chrome.VersionInfo.ProductVersion), $([math]::Round($zip.Length / 1MB)) MB package, sha256 $got"
       - name: Functional claims
         run: node verify/verify.mjs "$env:CHROME"
         shell: pwsh
