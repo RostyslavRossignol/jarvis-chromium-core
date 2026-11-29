@@ -1,0 +1,34 @@
+# gn args for the Windows x64 core: ungoogled-chromium-windows 158 flags.windows.gn plus the build-only flags of
+# ungoogled-chromium flags.gn (no Google API keys, no chrome clang plugins, warnings not fatal). Flags of ungoogled that
+# change what pages see (enable_reporting=false, enable_mdns=false, safe_browsing_mode=0, ...) are left out: the core
+# should differ from Chrome only where the Fury series makes it differ.
+chrome_pgo_phase=2
+enable_swiftshader=false
+ffmpeg_branding="Chrome"
+is_clang=true
+clang_version="23"
+clang_use_chrome_plugins=false
+is_component_build=false
+is_debug=false
+is_official_build=true
+proprietary_codecs=true
+target_cpu="x64"
+use_sysroot=false
+dcheck_always_on=false
+blink_symbol_level=0
+v8_symbol_level=0
+symbol_level=0
+enable_rust=true
+enable_mse_mpeg2ts_stream_parser=true
+rust_crubit_root="//third_party/rust-toolchain/crubit"
+enable_widevine=true
+disable_fieldtrial_testing_config=true
+exclude_unwind_tables=true
+treat_warnings_as_errors=false
+use_official_google_api_keys=false
+google_api_key=""
+google_default_client_id=""
+google_default_client_secret=""
+use_unofficial_version_number=false
+enable_hangout_services_extension=false
+enable_remoting=false

@@ -1,0 +1,79 @@
+# Applied in this order by build.py (ungoogled-chromium's utils/patches.py), on Google's lite tarball of
+# ungoogled-chromium/chromium_version.txt.
+#
+# 1. The Fury fingerprint series (BSD-3, furyteamtop/fury-antidetect-browser core/patches @ 0f4644c), its own order.
+fury/0001-fp-config-plumbing.patch
+fury/0010-navigator-basic.patch
+fury/0011-navigator-ua-data.patch
+fury/0012-navigator-hardware.patch
+fury/0020-screen-window.patch
+fury/0021-scrollbar-width.patch
+fury/0030-canvas-noise.patch
+fury/0031-webgl-params.patch
+fury/0032-webgpu-adapter.patch
+fury/0033-client-rects.patch
+fury/0040-audio-noise.patch
+fury/0041-speech-voices.patch
+fury/0042-network-speech-voices.patch
+fury/0050-font-fallback-filter.patch
+fury/0051-font-platform-filter.patch
+fury/0052-font-access-filter.patch
+fury/0060-media-devices.patch
+fury/0063-cdm-storage-id-without-rlz.patch
+fury/0064-no-widevine-signing.patch
+fury/0065-mac-cdm-plugin-helper.patch
+fury/0070-webrtc-policy.patch
+fury/0071-webrtc-synthetic-candidates.patch
+fury/0080-timezone-icu.patch
+fury/0081-intl-locale.patch
+fury/0082-geolocation.patch
+fury/0090-permissions-consistency.patch
+fury/0110-os-crypt-key.patch
+fury/0120-performance-memory.patch
+fury/0121-battery-status.patch
+fury/0130-mobile-mode.patch
+fury/0122-network-information.patch
+fury/0123-built-in-ai.patch
+fury/0131-mobile-screen.patch
+fury/0132-mobile-touch.patch
+fury/0133-mobile-window.patch
+fury/0134-mobile-center.patch
+fury/0135-mobile-sensors.patch
+fury/0136-mobile-apis.patch
+fury/0300-remove-cdc-vars.patch
+fury/0302-devtools-lock.patch
+fury/0303-data-export-lock.patch
+fury/0305-background-window.patch
+fury/0900-branding.patch
+fury/0901-disable-google-services.patch
+fury/0902-no-api-keys-infobar.patch
+fury/0903-mac-quit-with-last-window.patch
+fury/0904-windows-profile-name.patch
+fury/0905-profile-badge.patch
+#
+# 2. Build fixes for Windows from ungoogled-chromium-windows 158.0.8127.88-1.1 (BSD-3) -- the ones that change how the
+#    tree builds with its toolchain, not how the browser behaves. Left out: disable-encryption, disable-machine-id,
+#    building-without-safebrowsing, compile-mini-installer, disable-download-warning-prompt.
+ungoogled-chromium/windows/windows-disable-reorder-fix-linking.patch
+ungoogled-chromium/windows/windows-disable-win-build-output.patch
+ungoogled-chromium/windows/windows-disable-rcpy.patch
+ungoogled-chromium/windows/windows-fix-building-gn.patch
+ungoogled-chromium/windows/windows-no-unknown-warnings.patch
+ungoogled-chromium/windows/windows-fix-rc.patch
+ungoogled-chromium/windows/windows-disable-event-log.patch
+ungoogled-chromium/windows/windows-fix-clang-format-exe.patch
+ungoogled-chromium/windows/windows-disable-rlz.patch
+ungoogled-chromium/windows/windows-fix-command-ids.patch
+ungoogled-chromium/windows/windows-fix-rc-terminating-error.patch
+ungoogled-chromium/windows/windows-disable-clang-version-check.patch
+ungoogled-chromium/windows/windows-fix-licenses-gn-path.patch
+ungoogled-chromium/windows/windows-fix-building-with-rust.patch
+ungoogled-chromium/windows/windows-fix-complex-builtins.patch
+ungoogled-chromium/windows/windows-fix-remove-unused-preferences-fields.patch
+ungoogled-chromium/windows/windows-fix-missing-includes.patch
+ungoogled-chromium/windows/windows-fix-unsupported-llvm-flags.patch
+ungoogled-chromium/windows/windows-fix-python.patch
+ungoogled-chromium/windows/windows-fix-typescript-lib-dom.patch
+#
+# 3. Jarvis.
+jarvis/0001-win-fp-crt-fd.patch

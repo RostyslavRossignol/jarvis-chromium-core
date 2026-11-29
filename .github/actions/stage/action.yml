@@ -1,0 +1,15 @@
+name: 'Stage'
+description: 'One stage of the build: resume from the previous stage''s artifact, build for up to 3.5 h, then save the tree or publish the package (adapted from ungoogled-chromium-windows, BSD-3)'
+inputs:
+  finished:
+    description: If a previous stage already finished the build, the stage only passes that on
+    required: true
+  from_artifact:
+    description: If a previous stage already uploaded the build tree, the stage resumes it
+    required: true
+outputs:
+  finished:
+    description: Whether the build has finished
+runs:
+  using: 'node24'
+  main: 'index.js'

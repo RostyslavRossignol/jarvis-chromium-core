@@ -1,0 +1,58 @@
+# Origin:  Jarvis Browser (this repository). License: BSD-3-Clause, see LICENSE.
+# Applies after the Fury series (patches/fury), on top of its 0001-fp-config-plumbing.
+#
+# On Windows, Fury's browser process takes the fingerprint config only as a raw HANDLE number
+# (--fury-fp-file-handle). Jarvis's agent is Node: it cannot learn a HANDLE's value, but it can give
+# the child extra C-runtime descriptors through STARTUPINFO, which is how Chromium already receives
+# --remote-debugging-pipe on descriptors 3 and 4. This lets --fury-fp-fd=N name such a descriptor on
+# Windows too; the CRT maps it back to the inherited HANDLE, which is duplicated for base::File.
+# Fury's own --fury-fp-file-handle path is unchanged. A bad descriptor refuses to start (LOG(FATAL)),
+# like every other config failure in 0001: a browser must never run half-configured.
+diff --git a/content/app/content_main_runner_impl.cc b/content/app/content_main_runner_impl.cc
+--- a/content/app/content_main_runner_impl.cc
++++ b/content/app/content_main_runner_impl.cc
+@@ -137,7 +137,10 @@
+ #include "ui/gfx/switches.h"
+ 
+ #if BUILDFLAG(IS_WIN)
++#include <io.h>
+ #include <malloc.h>
++#include <windows.h>
++
+ #include <cstring>
+ 
+ // Uint32ToHandle, for the fingerprint config the agent inherits to us. See the
+@@ -979,6 +982,33 @@
+         LOG(FATAL) << "fury: --" << fury::switches::kFingerprintFileHandle
+                    << " is not a valid handle";
+       }
++    } else if (command_line.HasSwitch(fury::switches::kFingerprintFd)) {
++      // Jarvis: its agent runs on Node, which cannot name a raw HANDLE but does
++      // hand a child extra C-runtime descriptors -- the same way the browser
++      // already receives --remote-debugging-pipe on 3 and 4. --fury-fp-fd=N on
++      // Windows therefore names such a descriptor, and the CRT, which filled its
++      // table from the inherited STARTUPINFO, gives back the HANDLE behind it.
++      // The handle is duplicated so base::File owns its own copy and the CRT
++      // keeps the slot it filled. Anything else refuses to start, as above.
++      int fd = -1;
++      HANDLE inherited = INVALID_HANDLE_VALUE;
++      if (base::StringToInt(
++              command_line.GetSwitchValueASCII(fury::switches::kFingerprintFd),
++              &fd) &&
++          fd > 2) {
++        inherited = reinterpret_cast<HANDLE>(_get_osfhandle(fd));
++      }
++      HANDLE owned = nullptr;
++      if (inherited == INVALID_HANDLE_VALUE || inherited == nullptr ||
++          !::DuplicateHandle(::GetCurrentProcess(), inherited,
++                             ::GetCurrentProcess(), &owned, 0, FALSE,
++                             DUPLICATE_SAME_ACCESS)) {
++        LOG(FATAL) << "fury: --" << fury::switches::kFingerprintFd
++                   << " is not an inherited descriptor";
++      }
++      if (!fury::FuryConfig::InitializeInBrowser(base::File(owned))) {
++        LOG(FATAL) << "fury: fingerprint config could not be loaded";
++      }
+     }
+ #else
+     if (command_line.HasSwitch(fury::switches::kFingerprintFd)) {
