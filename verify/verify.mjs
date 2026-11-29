@@ -35,8 +35,9 @@ async function launch(config) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jcc-verify-'));
   // Headed, parked off-screen: --headless=new answers some questions differently (HeadlessChrome, webdriver), and the product never
   // runs headless with a person's profile.
+  // --disable-blink-features=AutomationControlled: what Jarvis's Core passes for a person's (visible) window (plan.ts).
   const args = [`--user-data-dir=${dir}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
-    '--window-position=-4000,-4000', '--window-size=1280,800'];
+    '--disable-blink-features=AutomationControlled', '--window-position=-4000,-4000', '--window-size=1280,800'];
   const stdio = ['ignore', 'ignore', 'pipe', 'ignore', 'ignore'];
   let file = null;
   if (config) {
