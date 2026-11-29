@@ -26,6 +26,7 @@ import shutil
 import subprocess
 import ctypes
 import importlib.util
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent / 'ungoogled-chromium' / 'utils'))
@@ -106,6 +107,24 @@ def _make_tmp_paths():
             tmp_path.mkdir()
 
 
+def _fetch_pgo_profile(source_tree):
+    """The lite tarball carries only the Linux PGO profile; the one chrome/build/win64.pgo.txt names comes from Google's public
+    chromium-optimization-profiles bucket (what tools/update_pgo_profiles.py fetches with gsutil), over HTTPS."""
+    name = (source_tree / 'chrome' / 'build' / 'win64.pgo.txt').read_text(encoding=ENCODING).strip()
+    target = source_tree / 'chrome' / 'build' / 'pgo_profiles' / name
+    if target.exists():
+        return
+    url = 'https://storage.googleapis.com/chromium-optimization-profiles/pgo_profiles/' + name
+    get_logger().info('Downloading the Windows PGO profile %s ...', name)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_suffix('.partial')
+    with urllib.request.urlopen(url, timeout=600) as response, open(partial, 'wb') as out:  # no Accept-Encoding: plain bytes
+        shutil.copyfileobj(response, out)
+    if partial.stat().st_size < 10 * 1024 * 1024:
+        raise RuntimeError('The PGO profile is implausibly small: {} bytes'.format(partial.stat().st_size))
+    partial.replace(target)
+
+
 def _check_and_unpack(download_info, downloads_cache, source_tree, extractors, ssl_off):
     downloads.retrieve_downloads(download_info, downloads_cache, None, True, ssl_off)
     try:
@@ -144,6 +163,8 @@ def main():
         get_logger().info('Downloading and unpacking the Chromium tarball (sha256 checked against Google\'s .hashes)...')
         _check_and_unpack(downloads.DownloadInfo([_ROOT_DIR / 'ungoogled-chromium' / 'downloads.ini']),
                           downloads_cache, source_tree, extractors, args.disable_ssl_verification)
+
+        _fetch_pgo_profile(source_tree)
 
         # Directories the Windows downloads replace wholesale.
         for stale in (source_tree / 'third_party' / 'microsoft_dxheaders' / 'src',
