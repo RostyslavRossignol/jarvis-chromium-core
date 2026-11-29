@@ -1,0 +1,66 @@
+# After a build: unpack its package on a clean Windows runner, check its sha256, run verify/verify.mjs (functional claims, local
+# pages only), and — only if every claim holds — publish the package as a GitHub release for Jarvis's Multi-Core Manager.
+name: verify
+on:
+  workflow_run:
+    workflows: [build]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: The build run whose package to verify
+        required: true
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  verify:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '24'
+      - name: Download the package
+        uses: actions/download-artifact@v5
+        with:
+          name: jarvis-chromium-core-windows-x64
+          path: package
+          run-id: ${{ github.event.workflow_run.id || inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Check its sha256 and unpack
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem package -Filter 'jarvis-chromium-core_*.zip' | Select-Object -First 1
+          $want = (Get-Content "$($zip.FullName).sha256").Split(' ')[0]
+          $got = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLower()
+          if ($want -ne $got) { throw "sha256 mismatch: $got vs $want" }
+          Expand-Archive $zip.FullName -DestinationPath core
+          $chrome = Get-ChildItem core -Recurse -Filter chrome.exe | Select-Object -First 1
+          "CHROME=$($chrome.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "PACKAGE=$($zip.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          & $chrome.FullName --version
+      - name: Functional claims
+        run: node verify/verify.mjs "$env:CHROME"
+        shell: pwsh
+      - name: Keep the results
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: verify-results
+          path: verify-results.json
+          if-no-files-found: ignore
+      - name: Publish the release
+        if: github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_branch, '1')
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.workflow_run.head_branch }}
+        run: |
+          gh release create $env:TAG "$env:PACKAGE" "$env:PACKAGE.sha256" verify-results.json `
+            --repo $env:GITHUB_REPOSITORY --title "Chromium core $env:TAG" `
+            --notes "Built by run ${{ github.event.workflow_run.id }}; every claim of verify/verify.mjs held on a clean Windows runner. Not code-signed."
