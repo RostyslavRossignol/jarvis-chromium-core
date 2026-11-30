@@ -55,13 +55,21 @@ jobs:
           name: verify-results
           path: verify-results.json
           if-no-files-found: ignore
+      # Only after every claim held (the step above fails otherwise), and only for a build of a version tag. A manual re-run of the
+      # checks (workflow_dispatch: verify a finished build again without rebuilding it) publishes too, for the tag that build was
+      # made from — read from the run itself, never typed. A pre-release: the core still awaits Jarvis's own acceptance.
       - name: Publish the release
-        if: github.event_name == 'workflow_run' && startsWith(github.event.workflow_run.head_branch, '1')
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.event.workflow_run.head_branch }}
+          RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
         run: |
-          gh release create $env:TAG "$env:PACKAGE" "$env:PACKAGE.sha256" verify-results.json `
-            --repo $env:GITHUB_REPOSITORY --title "Chromium core $env:TAG" `
-            --notes "Built by run ${{ github.event.workflow_run.id }}; every claim of verify/verify.mjs held on a clean Windows runner. Not code-signed."
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN" | ConvertFrom-Json
+          if ($run.path -notlike '.github/workflows/build.yml*' -or $run.conclusion -ne 'success' -or -not $run.head_branch.StartsWith('1')) {
+            Write-Host "run $env:RUN is $($run.path) $($run.conclusion) on $($run.head_branch): not a finished build of a version tag, nothing published"
+            exit 0
+          }
+          $tag = $run.head_branch
+          gh release create $tag "$env:PACKAGE" "$env:PACKAGE.sha256" verify-results.json `
+            --repo $env:GITHUB_REPOSITORY --title "Chromium core $tag" --prerelease `
+            --notes "Built by run $env:RUN; every claim of verify/verify.mjs held on a clean Windows runner (verify run ${{ github.run_id }}). Not code-signed."

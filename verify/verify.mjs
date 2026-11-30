@@ -3,7 +3,7 @@
 //
 // The core is launched the way Jarvis's agent launches it: the fingerprint config on C-runtime descriptor 5 (--fury-fp-fd=5,
 // patches/jarvis/0001), a temp profile, CDP on a port. Every claim compares what a page sees with the config it was given — or,
-// for noise, what one seed gives against another seed, the same seed after a restart, and no config at all. One line per claim;
+// for noise, what one seed gives against another seed, the same seed after a restart, and the same persona without noise. One line per claim;
 // a non-zero exit if any claim is false. Results also go to verify-results.json.
 //
 //   node verify/verify.mjs <path to chrome.exe>
@@ -21,8 +21,16 @@ if (!CHROME || !fs.existsSync(CHROME)) {
   process.exit(2);
 }
 
+// ClientRects noise moves an edge by one of four steps of 1/64 px (Fury keeps every value one real Chrome could report), and a
+// single box has only two moving edges: two seeds give the same box about one time in sixteen (run 46434953408 met that). So the
+// noise claims read 24 text boxes in three fonts and eleven sizes, where two seeds agreeing everywhere is out of reach.
+const LINES = ['The quick brown fox jumps over the lazy dog 0123456789', 'Jarvis', 'Sphinx of black quartz, judge my vow',
+  'Pack my box with five dozen liquor jugs', 'Äpfel Öl Übermut ß éèê ñ', '1234.5678', 'mmmmllliii', 'Hamburgefonstiv'];
+const FONTS = ["'Times New Roman'", 'Arial', "'Courier New'"];
+const BOXES = Array.from({ length: 24 }, (_, i) =>
+  `<div class="r"><span style="font: ${11 + (i * 7) % 13}px ${FONTS[i % 3]}">${LINES[i % LINES.length]}</span></div>`).join('');
 const PAGE = `<!doctype html><meta charset="utf-8"><title>verify</title><body>
-<span id="t" style="font: 16px 'Times New Roman'">The quick brown fox jumps over the lazy dog 0123456789</span></body>`;
+<span id="t" style="font: 16px 'Times New Roman'">The quick brown fox jumps over the lazy dog 0123456789</span>${BOXES}</body>`;
 
 // A local page: a secure context (127.0.0.1), so navigator.userAgentData and the rest are there.
 const server = http.createServer((req, res) => { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); res.end(PAGE); });
@@ -37,7 +45,7 @@ async function launch(config) {
   // runs headless with a person's profile.
   // --disable-blink-features=AutomationControlled: what Jarvis's Core passes for a person's (visible) window (plan.ts).
   const args = [`--user-data-dir=${dir}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
-    '--disable-blink-features=AutomationControlled', '--window-position=-4000,-4000', '--window-size=1280,800'];
+    '--disable-blink-features=AutomationControlled', '--window-position=-4000,-4000', '--window-size=1280,800', ...gpuArgs];
   const stdio = ['ignore', 'ignore', 'pipe', 'ignore', 'ignore'];
   let file = null;
   if (config) {
@@ -101,6 +109,8 @@ const PROBE = `(async () => {
   const canvasData = await hash(c.toDataURL());
   const canvasPixels = await hash(g.getImageData(0, 0, c.width, c.height).data.buffer);
   const rect = document.getElementById('t').getBoundingClientRect();
+  const boxes = [...document.querySelectorAll('.r span')].map(s => { const r = s.getBoundingClientRect(); return [r.left, r.top, r.width, r.height].join(','); });
+  const rects = await hash(boxes.join(';'));
   const off = new OfflineAudioContext(1, 5000, 44100); const osc = off.createOscillator(); osc.type = 'triangle'; osc.frequency.value = 1000;
   const comp = off.createDynamicsCompressor(); osc.connect(comp); comp.connect(off.destination); osc.start(0);
   const buf = await off.startRendering(); const ch = buf.getChannelData(0); let sum = 0; for (let i = 4500; i < 5000; i++) sum += Math.abs(ch[i]);
@@ -117,7 +127,7 @@ const PROBE = `(async () => {
     hardwareConcurrency: navigator.hardwareConcurrency, deviceMemory: navigator.deviceMemory, languages: navigator.languages.join(','),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone, locale: Intl.DateTimeFormat().resolvedOptions().locale,
     screen: [screen.width, screen.height].join('x'), dpr: devicePixelRatio, canvasData, canvasPixels,
-    rect: [rect.width, rect.height].join('x'), audio: sum.toFixed(10),
+    rect: [rect.width, rect.height].join('x'), rects, audio: sum.toFixed(10),
     gpuVendor: dbg ? gl.getParameter(dbg.UNMASKED_VENDOR_WEBGL) : null, gpuRenderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : null,
     segoeVisible: Math.abs(width("'Segoe UI', monospace") - width('monospace')) > 0.5, webrtcCandidates: candidates.length,
     webdriver: navigator.webdriver,
@@ -129,6 +139,8 @@ async function probe(config) {
   try { return await browser.evaluate(PROBE); } finally { await browser.close(); }
 }
 
+// A persona with noise seeds, or (seed null) the same persona with no noise at all — what the noise claims compare against, so
+// that a difference can only come from the noise (the no-config core also has another screen and DPR).
 const persona = seed => ({
   navigator: { hardwareConcurrency: 6, deviceMemory: 4, languages: ['de-DE', 'de'] },
   locale: { locale: 'de-DE', timezone: 'America/Chicago' },
@@ -136,14 +148,28 @@ const persona = seed => ({
   gpu: { webglParams: { UNMASKED_VENDOR_WEBGL: 'Google Inc. (Intel)', UNMASKED_RENDERER_WEBGL: 'ANGLE (Intel, Intel(R) UHD Graphics 620 Direct3D11 vs_5_0 ps_5_0, D3D11)' } },
   fonts: ['Arial', 'Times New Roman', 'Courier New'],
   webrtc: { ipHandlingPolicy: 'disable_non_proxied_udp' },
-  noise: { canvasSeed: seed, clientRectsSeed: seed + 1, audioSeed: seed + 2 },
+  ...(seed === null ? {} : { noise: { canvasSeed: seed, clientRectsSeed: seed + 1, audioSeed: seed + 2 } }),
 });
 
 const results = [];
 const claim = (name, ok, detail) => { results.push({ name, ok: Boolean(ok), detail }); console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name}  — ${detail}`); };
 
-const base = await probe(null);
+// A hosted runner has no GPU, and the core is built without SwiftShader: WebGL is simply absent there (run 46434953408: null
+// names with no config too), so the GPU-name claim could not be judged. Then Windows's own software rasterizer (WARP, through
+// ANGLE's D3D11) stands in for the missing GPU — the names a page reads come from the config whichever backend draws.
+const GPU_FALLBACKS = [[], ['--use-angle=d3d11-warp', '--ignore-gpu-blocklist'], ['--use-angle=warp', '--ignore-gpu-blocklist'],
+  ['--use-gl=angle', '--use-angle=d3d11', '--ignore-gpu-blocklist']];
+let gpuArgs = [];
+let base = null;
+for (const extra of GPU_FALLBACKS) {
+  gpuArgs = extra;
+  base = await probe(null);
+  if (base.gpuVendor !== null) break;
+}
+console.log(`WebGL on this runner: ${base.gpuVendor === null ? 'none with any flags tried' : `${gpuArgs.join(' ') || 'default flags'} → ${base.gpuVendor} | ${base.gpuRenderer}`}`);
 console.log('no config:', JSON.stringify(base));
+const plain = await probe(persona(null));
+console.log('no noise: ', JSON.stringify(plain));
 const a1 = await probe(persona(1111));
 console.log('seed A:   ', JSON.stringify(a1));
 const a2 = await probe(persona(1111));
@@ -160,14 +186,14 @@ claim('screen and devicePixelRatio from the config', a1.screen === '1536x864' &&
 claim('GPU names from the config', a1.gpuVendor === 'Google Inc. (Intel)' && /UHD Graphics 620/.test(a1.gpuRenderer ?? ''), `${a1.gpuVendor} | ${a1.gpuRenderer}`);
 claim('a font outside the list is hidden (Segoe UI)', base.segoeVisible === true && a1.segoeVisible === false, `no config: ${base.segoeVisible}, with list: ${a1.segoeVisible}`);
 claim('WebRTC gathers no candidate under disable_non_proxied_udp', a1.webrtcCandidates === 0, `${a1.webrtcCandidates} (no config: ${base.webrtcCandidates})`);
-for (const [key, label] of [['canvasData', 'canvas toDataURL'], ['canvasPixels', 'canvas getImageData'], ['rect', 'ClientRects'], ['audio', 'audio render']]) {
+for (const [key, label] of [['canvasData', 'canvas toDataURL'], ['canvasPixels', 'canvas getImageData'], ['rects', 'ClientRects (24 text boxes)'], ['audio', 'audio render']]) {
   claim(`${label}: same seed after a restart gives the same value`, a1[key] === a2[key], `${a1[key]} / ${a2[key]}`);
   claim(`${label}: another seed gives another value`, a1[key] !== b[key], `${a1[key]} / ${b[key]}`);
-  claim(`${label}: differs from the core with no config`, a1[key] !== base[key], `${a1[key]} / ${base[key]}`);
+  claim(`${label}: differs from the same persona without noise`, a1[key] !== plain[key], `${a1[key]} / ${plain[key]}`);
 }
 
 server.close();
 const failed = results.filter(r => !r.ok).length;
-fs.writeFileSync('verify-results.json', JSON.stringify({ chrome: CHROME, at: new Date().toISOString(), base, a1, a2, b, results }, null, 2));
+fs.writeFileSync('verify-results.json', JSON.stringify({ chrome: CHROME, at: new Date().toISOString(), gpuArgs, base, plain, a1, a2, b, results }, null, 2));
 console.log(`\n${results.length - failed} of ${results.length} claims hold`);
 process.exit(failed ? 1 : 0);
