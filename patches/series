@@ -77,3 +77,4 @@ ungoogled-chromium/windows/windows-fix-typescript-lib-dom.patch
 #
 # 3. Jarvis.
 jarvis/0001-win-fp-crt-fd.patch
+jarvis/0002-no-bad-flag-bar-for-host-resolver-rules.patch
