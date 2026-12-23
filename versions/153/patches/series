@@ -57,6 +57,8 @@ ungoogled-chromium/windows/windows-fix-unsupported-llvm-flags.patch
 ungoogled-chromium/windows/windows-fix-building-without-crubit.patch
 ungoogled-chromium/windows/windows-fix-python.patch
 ungoogled-chromium/windows/windows-fix-typescript-lib-dom.patch
+# From ungoogled-chromium 153.0.8010.52, build only.
+ungoogled-chromium/core/build-with-wasm-rollup.patch
 #
 # 3. Jarvis.
 jarvis/0001-win-fp-crt-fd.patch

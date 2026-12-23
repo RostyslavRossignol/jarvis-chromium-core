@@ -20,6 +20,8 @@ Third-party material included here:
    158.0.8127.88-1. Copyright The ungoogled-chromium Authors. BSD-3-Clause, see ungoogled-chromium/LICENSE.
    Unmodified. ungoogled-chromium/utils/third_party/schema.py is the keleshev/schema library (MIT licence), as
    ungoogled-chromium vendors it (see ungoogled-chromium/utils/third_party/README.md).
+   Also versions/<major>/patches/ungoogled-chromium/core/, where present: from the same project at the version SOURCES.md
+   names, unmodified, same licence.
 
 4. build.py and package.py -- adapted from ungoogled-chromium-windows (BSD-3-Clause); both keep the original
    copyright line and say what was changed.

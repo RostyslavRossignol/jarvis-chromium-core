@@ -44,6 +44,10 @@ _UGCW_LEFT_OUT = (
 # Needed to build where the tree has no crubit (before 157): without it gn does not resolve athm_ffi_bindings. From 157 on
 # the bindings are built, and the feature stays as Chrome has it.
 _UGCW_LEFT_OUT_FROM = {'windows-disable-private-verification-tokens.patch': 157}
+# Build-only patches of ungoogled-chromium itself, each taken for the majors below the one named. DevTools before 155 is
+# bundled by rollup, whose native module for Windows Google's tarball does not carry: this one runs the WebAssembly
+# build of rollup that the tarball has in third_party/node.
+_UGC_TAKEN_BEFORE = {'core/ungoogled-chromium/build-with-wasm-rollup.patch': 155}
 # The build-only flags of ungoogled-chromium's flags.gn, added to ungoogled-chromium-windows's flags.windows.gn -- each
 # only while ungoogled-chromium itself still sets it at that version (gn refuses an arg the tree no longer declares).
 # Its flags that change what pages see (enable_reporting=false, enable_mdns=false, safe_browsing_mode=0, ...) are not
@@ -153,6 +157,14 @@ def main():
     for name in ugcw_taken:
         _write(patches / name, _git(ugcw, 'show', '{}:patches/{}'.format(args.ugcw, name), text=False))
 
+    # and ungoogled-chromium's own, where the version needs them.
+    ugc_taken = []
+    for path, before in _UGC_TAKEN_BEFORE.items():
+        if int(major) < before:
+            name = 'ungoogled-chromium/core/' + path.rsplit('/', 1)[-1]
+            _write(patches / name, _git(ugc, 'show', '{}:patches/{}'.format(ugc_commit, path), text=False))
+            ugc_taken.append(name)
+
     # 3. Flags.
     flags = _git(ugcw, 'show', args.ugcw + ':flags.windows.gn').splitlines()
     ugc_flags = set(_git(ugc, 'show', ugc_commit + ':flags.gn').split())
@@ -190,6 +202,8 @@ def main():
         '#    tree builds with its toolchain, not how the browser behaves. Left out: {}.'.format(
             ', '.join(name[len('windows-'):-len('.patch')] for name in ugcw_left)),
         *ugcw_taken,
+        *(['# From ungoogled-chromium {}, build only.'.format(ugc_version)] if ugc_taken else []),
+        *ugc_taken,
         '#',
         '# 3. Jarvis.',
         *jarvis_names,
@@ -206,6 +220,8 @@ def main():
             fury_commit, fury_version, len(fury_series)),
         '| `patches/ungoogled-chromium/windows/`, `downloads.ini` | ungoogled-software/ungoogled-chromium-windows `{}` (for {}), {} build-only patches, unmodified |'.format(
             args.ugcw, ugc_version, len(ugcw_taken)),
+        *(['| `patches/ungoogled-chromium/core/` | ungoogled-software/ungoogled-chromium `{}`, {} build-only patch(es), unmodified |'.format(
+            ugc_version, len(ugc_taken))] if ugc_taken else []),
         '| `flags.windows.gn` | that tag\'s `flags.windows.gn` plus the build-only flags of ungoogled-chromium `flags.gn`{} |'.format(
             '' if not dropped else ' (no longer there: ' + ', '.join(dropped) + ')'),
         '| `patches/jarvis/` | this repository |',
