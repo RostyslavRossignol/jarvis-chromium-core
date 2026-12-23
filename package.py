@@ -8,24 +8,35 @@
 """
 Zips the built core by Chromium's own chrome/tools/build/win/FILES.cfg (adapted from ungoogled-chromium-windows
 package.py, BSD-3): no installer, and a SHA256SUMS line next to the zip.
+
+    python package.py <major>
 """
 
 import hashlib
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / 'ungoogled-chromium' / 'utils'))
-import filescfg
-from _common import ENCODING, get_chromium_version
-sys.path.pop(0)
+import core_version
 
 
 def main():
     """Entrypoint"""
+    if len(sys.argv) != 2:
+        raise SystemExit(__doc__)
+    core = core_version.Core(sys.argv[1])
+    core.activate()
+    sys.path.insert(0, str(Path(__file__).resolve().parent / 'ungoogled-chromium' / 'utils'))
+    import filescfg  # pylint: disable=import-outside-toplevel
+    from _common import ENCODING  # pylint: disable=import-outside-toplevel
+    sys.path.pop(0)
+
     root = Path(__file__).resolve().parent
     build_outputs = root / 'build' / 'src' / 'out' / 'Default'
-    revision = (root / 'revision.txt').read_text(encoding=ENCODING).strip()
-    name = 'jarvis-chromium-core_{}-{}_windows_x64.zip'.format(get_chromium_version(), revision)
+    built = '.'.join(line.split('=')[1] for line in
+                     (root / 'build' / 'src' / 'chrome' / 'VERSION').read_text(encoding=ENCODING).split())
+    if built != core.version:
+        raise SystemExit('build/src is Chromium {}, not {}'.format(built, core.version))
+    name = core.package_name
     output = root / 'build' / name
 
     timestamp = None

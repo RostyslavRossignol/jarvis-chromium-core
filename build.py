@@ -6,16 +6,23 @@
 # Use of this source code is governed by a BSD-style license that can be
 # found in the LICENSE file.
 """
-Builds the Jarvis Chromium core for Windows x64.
+Builds one Jarvis Chromium core for Windows x64:  python build.py <major>   (see core_version.py, versions/<major>/).
 
-Adapted from ungoogled-chromium-windows 158.0.8127.88-1.1 build.py (BSD-3). What differs:
-  * the source is always Google's own lite tarball of ungoogled-chromium/chromium_version.txt, its sha256 checked
+Adapted from ungoogled-chromium-windows build.py (BSD-3; the steps of its tags 153 to 159). What differs:
+  * one script builds every supported major: the version, toolchain, flags and patches are versions/<major>/;
+  * the source is always Google's own lite tarball of versions/<major>/chromium_version.txt, its sha256 checked
     against Google's published .hashes;
-  * the patches are patches/series: the Fury fingerprint series, the Windows build fixes of ungoogled-chromium-windows
-    that do not change the browser's behaviour, and Jarvis's own -- not ungoogled-chromium's patch set;
+  * the patches are versions/<major>/patches/series: the Fury fingerprint series, the Windows build fixes of
+    ungoogled-chromium-windows that do not change the browser's behaviour, and Jarvis's own -- not ungoogled-chromium's
+    patch set;
   * no domain substitution and no binary pruning: the browser is Chromium plus the fingerprint series, nothing removed;
   * the build target is `chrome` (no installer); package.py zips it by Chromium's own FILES.cfg.
-The toolchain (LLVM, Rust, Node, Go, ninja, ...) is ungoogled-chromium-windows's downloads.ini, unchanged.
+The toolchain (LLVM, Rust, Node, Go, ninja, ...) is ungoogled-chromium-windows's downloads.ini of that version, unchanged.
+
+Steps that ungoogled-chromium-windows added along the way run only where they belong:
+  * V8's metagen needs libclang and its Python bindings from Chromium 155 on (v8_metagen_* gn args; gn refuses unknown
+    args, so older versions must not get them);
+  * Crubit's cc_bindings_from_rs is built where the version's flags name rust_crubit_root (157 on).
 """
 
 import sys
@@ -29,13 +36,26 @@ import importlib.util
 import urllib.request
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent / 'ungoogled-chromium' / 'utils'))
-import downloads
-import patches
-from _common import ENCODING, USE_REGISTRY, ExtractorEnum, get_logger
-sys.path.pop(0)
+import core_version
 
 _ROOT_DIR = Path(__file__).resolve().parent
+ENCODING = 'UTF-8'
+# ungoogled-chromium/utils reads the version when it is imported, so main() imports it once the core is known.
+downloads = patches = USE_REGISTRY = ExtractorEnum = get_logger = None
+_V8_METAGEN_FROM = 155
+
+
+def _import_utils(core):
+    global downloads, patches, USE_REGISTRY, ExtractorEnum, get_logger  # pylint: disable=global-statement
+    core.activate()
+    sys.path.insert(0, str(_ROOT_DIR / 'ungoogled-chromium' / 'utils'))
+    import downloads as downloads_  # pylint: disable=import-outside-toplevel
+    import patches as patches_  # pylint: disable=import-outside-toplevel
+    import _common  # pylint: disable=import-outside-toplevel
+    sys.path.pop(0)
+    downloads, patches = downloads_, patches_
+    USE_REGISTRY, ExtractorEnum, get_logger = _common.USE_REGISTRY, _common.ExtractorEnum, _common.get_logger
+    assert _common.get_chromium_version() == core.version
 _PATCH_BIN_RELPATH = Path('third_party/git/usr/bin/patch.exe')
 _BUILD_TIMEOUT_EXIT_CODE = 124
 
@@ -137,18 +157,35 @@ def _check_and_unpack(download_info, downloads_cache, source_tree, extractors, s
 
 def main():
     """CLI Entrypoint"""
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('major', help='The core to build: a directory under versions/ ({})'.format(
+        ', '.join(core_version.majors())))
     parser.add_argument('--disable-ssl-verification', action='store_true',
                         help='Disables SSL verification for downloading')
-    parser.add_argument('--7z-path', dest='sevenz_path', default=USE_REGISTRY,
-                        help='Command or path to 7-Zip\'s "7z" binary. Default: %(default)s')
-    parser.add_argument('--winrar-path', dest='winrar_path', default=USE_REGISTRY,
-                        help='Command or path to WinRAR\'s "winrar.exe" binary. Default: %(default)s')
+    parser.add_argument('--7z-path', dest='sevenz_path', default=None,
+                        help='Command or path to 7-Zip\'s "7z" binary. Default: from the registry')
+    parser.add_argument('--winrar-path', dest='winrar_path', default=None,
+                        help='Command or path to WinRAR\'s "winrar.exe" binary. Default: from the registry')
     parser.add_argument('-j', type=int, dest='thread_count', help='Number of CPU threads to use for compiling')
     parser.add_argument('--ci', action='store_true')
     args = parser.parse_args()
 
+    core = core_version.Core(args.major)
+    _import_utils(core)
+    if args.sevenz_path is None:
+        args.sevenz_path = USE_REGISTRY
+    if args.winrar_path is None:
+        args.winrar_path = USE_REGISTRY
+    get_logger().info('Building the core of Chromium %s, revision %s', core.version, core.revision)
+
     source_tree = _ROOT_DIR / 'build' / 'src'
+    # One build directory holds one core: a tree left by another version must not be resumed as this one.
+    version_file = source_tree / 'chrome' / 'VERSION'
+    if version_file.exists():
+        have = '.'.join(line.split('=')[1] for line in version_file.read_text(encoding=ENCODING).split())
+        if have != core.version:
+            get_logger().error('build/src is Chromium %s, not %s: remove build/src first', have, core.version)
+            sys.exit(1)
     downloads_cache = _ROOT_DIR / 'build' / 'download_cache'
     extractors = {
         ExtractorEnum.SEVENZIP: args.sevenz_path,
@@ -173,12 +210,12 @@ def main():
                 shutil.rmtree(stale)
             stale.mkdir(parents=True)
         get_logger().info('Downloading and unpacking the Windows build tools...')
-        _check_and_unpack(downloads.DownloadInfo([_ROOT_DIR / 'downloads.ini']),
+        _check_and_unpack(downloads.DownloadInfo([core.downloads_ini]),
                           downloads_cache, source_tree, extractors, args.disable_ssl_verification)
 
-        get_logger().info('Applying patches/series...')
+        get_logger().info('Applying versions/%s/patches/series...', core.major)
         patches.apply_patches(
-            patches.generate_patches_from_series(_ROOT_DIR / 'patches', resolve=True),
+            patches.generate_patches_from_series(core.patches, resolve=True),
             source_tree,
             patch_bin_path=(source_tree / _PATCH_BIN_RELPATH))
 
@@ -210,15 +247,16 @@ def main():
 
     if not args.ci or not (source_tree / 'out/Default').exists():
         (source_tree / 'out/Default').mkdir(parents=True)
-        gn_flags = (_ROOT_DIR / 'flags.windows.gn').read_text(encoding=ENCODING)
-        clang_spec = importlib.util.find_spec('clang')
-        if clang_spec is None or not clang_spec.submodule_search_locations:
-            get_logger().error('Python clang bindings not found. Install them with: pip install clang')
-            sys.exit(1)
-        libclang_so = source_tree / 'third_party' / 'llvm-build' / 'Release+Asserts' / 'bin' / 'libclang.dll'
-        libclang_bindings_dir = Path(list(clang_spec.submodule_search_locations)[0]).parent
-        gn_flags += f'\nv8_metagen_libclang_so="{libclang_so.resolve().as_posix()}"\n'
-        gn_flags += f'v8_metagen_libclang_bindings_dir="{libclang_bindings_dir.resolve().as_posix()}"\n'
+        gn_flags = core.flags.read_text(encoding=ENCODING)
+        if int(core.major) >= _V8_METAGEN_FROM:
+            clang_spec = importlib.util.find_spec('clang')
+            if clang_spec is None or not clang_spec.submodule_search_locations:
+                get_logger().error('Python clang bindings not found. Install them with: pip install clang')
+                sys.exit(1)
+            libclang_so = source_tree / 'third_party' / 'llvm-build' / 'Release+Asserts' / 'bin' / 'libclang.dll'
+            libclang_bindings_dir = Path(list(clang_spec.submodule_search_locations)[0]).parent
+            gn_flags += f'\nv8_metagen_libclang_so="{libclang_so.resolve().as_posix()}"\n'
+            gn_flags += f'v8_metagen_libclang_bindings_dir="{libclang_bindings_dir.resolve().as_posix()}"\n'
         (source_tree / 'out/Default/args.gn').write_text(gn_flags, encoding=ENCODING)
 
     os.chdir(source_tree)
@@ -234,7 +272,8 @@ def main():
     # Crubit's cc_bindings_from_rs (rust_crubit_root in flags.windows.gn), built from the downloaded sources.
     crubit_root = Path('third_party', 'rust-toolchain', 'crubit')
     crubit_exe = crubit_root / 'bin' / 'cc_bindings_from_rs.exe'
-    if not args.ci or not crubit_exe.exists():
+    builds_crubit = 'rust_crubit_root' in core.flags.read_text(encoding=ENCODING)
+    if builds_crubit and (not args.ci or not crubit_exe.exists()):
         rust_bin = Path('third_party', 'rust-toolchain', 'bin').resolve()
         crubit_target = Path('out', 'crubit').resolve()
         crubit_env = dict(os.environ)
@@ -261,7 +300,7 @@ def main():
     if args.ci:
         _run_build_process_timeout(*ninja_commandline, timeout=3.5 * 60 * 60)
         os.chdir(_ROOT_DIR)
-        subprocess.run([sys.executable, 'package.py'], check=True)
+        subprocess.run([sys.executable, 'package.py', core.major], check=True)
     else:
         _run_build_process(*ninja_commandline)
 

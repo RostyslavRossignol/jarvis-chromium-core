@@ -6,7 +6,9 @@
 // for noise, what one seed gives against another seed, the same seed after a restart, and the same persona without noise. One line per claim;
 // a non-zero exit if any claim is false. Results also go to verify-results.json.
 //
-//   node verify/verify.mjs <path to chrome.exe>
+//   node verify/verify.mjs <path to chrome.exe> [<chromium version the core must be, e.g. 159.0.8154.113>]
+//
+// Without the version the core's own answer is taken (no config), and the claim is only that a persona does not change it.
 
 import { spawn } from 'node:child_process';
 import crypto from 'node:crypto';
@@ -17,7 +19,12 @@ import path from 'node:path';
 
 const CHROME = process.argv[2];
 if (!CHROME || !fs.existsSync(CHROME)) {
-  console.error(`usage: node verify.mjs <chrome.exe>  (not found: ${CHROME})`);
+  console.error(`usage: node verify.mjs <chrome.exe> [<chromium version>]  (not found: ${CHROME})`);
+  process.exit(2);
+}
+const EXPECTED = process.argv[3] || null;
+if (EXPECTED && !/^\d+\.\d+\.\d+\.\d+$/.test(EXPECTED)) {
+  console.error(`not a Chromium version: ${EXPECTED}`);
   process.exit(2);
 }
 
@@ -176,7 +183,12 @@ const a2 = await probe(persona(1111));
 const b = await probe(persona(2222));
 console.log('seed B:   ', JSON.stringify(b));
 
-claim('the core is Chromium 158 and says so in UA and Client Hints', /Chrome\/158\.0\.0\.0/.test(a1.userAgent) && /158\.0\.8127/.test(a1.uaFull ?? ''), `${a1.userAgent} | ${a1.uaFull}`);
+// The version: the one the package is named after (verify.yml passes it), else what the core says with no config.
+const version = EXPECTED ?? (/Chrome\/(\d+)\./.test(base.userAgent) ? (base.uaFull ?? '').match(/Chromium (\d+\.\d+\.\d+\.\d+)/)?.[1] : null) ?? '0.0.0.0';
+const [major, , build] = version.split('.');
+claim(`the core is Chromium ${major} (${version}) and says so in UA and Client Hints`,
+  a1.userAgent.includes(`Chrome/${major}.0.0.0`) && (a1.uaFull ?? '').includes(`${major}.0.${build}.`),
+  `${a1.userAgent} | ${a1.uaFull} | no config: ${base.uaFull}`);
 claim('no HeadlessChrome and no webdriver flag in the UA a page reads', !/Headless/.test(a1.userAgent) && a1.webdriver === false, `webdriver=${a1.webdriver}`);
 claim('hardwareConcurrency from the config', a1.hardwareConcurrency === 6, `${a1.hardwareConcurrency} (no config: ${base.hardwareConcurrency})`);
 claim('deviceMemory from the config', a1.deviceMemory === 4, `${a1.deviceMemory} (no config: ${base.deviceMemory})`);

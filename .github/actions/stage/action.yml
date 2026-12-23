@@ -1,6 +1,9 @@
 name: 'Stage'
 description: 'One stage of the build: resume from the previous stage''s artifact, build for up to 3.5 h, then save the tree or publish the package (adapted from ungoogled-chromium-windows, BSD-3)'
 inputs:
+  major:
+    description: The core to build, a directory under versions/
+    required: true
   finished:
     description: If a previous stage already finished the build, the stage only passes that on
     required: true

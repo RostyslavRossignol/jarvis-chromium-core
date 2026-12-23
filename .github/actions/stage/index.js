@@ -28,7 +28,9 @@ async function run() {
     process.on('SIGINT', function() {});
     const finished = core.getBooleanInput('finished', {required: true});
     const fromArtifact = core.getBooleanInput('from_artifact', {required: true});
-    console.log(`finished: ${finished}, artifact: ${fromArtifact}`);
+    const major = core.getInput('major', {required: true});
+    if (!/^\d+$/.test(major)) throw new Error(`major is not a number: ${major}`);
+    console.log(`core: ${major}, finished: ${finished}, artifact: ${fromArtifact}`);
     if (finished) {
         core.setOutput('finished', true);
         return;
@@ -42,7 +44,7 @@ async function run() {
     }
 
     await exec.exec('python', ['-m', 'pip', 'install', 'httplib2==0.22.0', 'clang==21.1.7'], {cwd: ROOT, ignoreReturnCode: true});
-    const retCode = await exec.exec('python', ['build.py', '--ci', '-j', '2'], {cwd: ROOT, ignoreReturnCode: true});
+    const retCode = await exec.exec('python', ['build.py', major, '--ci', '-j', '2'], {cwd: ROOT, ignoreReturnCode: true});
     if (retCode === 0) {
         core.setOutput('finished', true);
         const globber = await glob.create(`${ROOT}\\build\\jarvis-chromium-core_*`, {matchDirectories: false});

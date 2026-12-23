@@ -1,0 +1,6 @@
+build/
+# Written by build.py for ungoogled-chromium/utils (the version being built).
+/ungoogled-chromium/chromium_version.txt
+__pycache__/
+node_modules/
+verify-results.json

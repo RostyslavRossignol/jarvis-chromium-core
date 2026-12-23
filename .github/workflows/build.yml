@@ -1,22 +1,58 @@
-# Builds the Windows x64 core in chained stages on GitHub-hosted runners: each stage builds for up to 3.5 h and hands the
-# tree to the next as an artifact (the scheme of ungoogled-chromium-windows, BSD-3). Started by hand or by a tag.
+# Builds one Windows x64 core in chained stages on GitHub-hosted runners: each stage builds for up to 3.5 h and hands the
+# tree to the next as an artifact (the scheme of ungoogled-chromium-windows, BSD-3).
+#
+# Which core (a directory under versions/):
+#   * by hand: the `major` input, built from the branch the run is started on;
+#   * by a tag <chromium version>-<revision> (e.g. 159.0.8154.113-1): the tag's major, and the tag must be exactly what
+#     versions/<major>/chromium_version.txt and revision.txt say. Only a tag build is published (verify.yml).
+# Before the first stage the series is applied to the files it touches, fetched at the version's tag
+# (tools/check_series.py): a patch that does not apply stops the run in minutes, not an hour into stage 1.
 name: build
+run-name: build ${{ inputs.major || github.ref_name }}
 on:
   workflow_dispatch:
+    inputs:
+      major:
+        description: 'The core to build: a directory under versions/ (e.g. 159)'
+        required: true
+        type: string
   push:
     tags:
-      - '*'
+      - '[0-9]*'
 
 permissions:
   contents: read
   actions: write
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.ref }}-${{ inputs.major }}
   cancel-in-progress: false
 
 jobs:
+  resolve:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      major: ${{ steps.core.outputs.major }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Which core
+        id: core
+        env:
+          MAJOR: ${{ inputs.major }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            major=$(python3 core_version.py --tag "$GITHUB_REF_NAME")
+          else
+            major="$MAJOR"
+          fi
+          tag=$(python3 core_version.py "$major")
+          echo "Core $major: $tag"
+          echo "major=$major" >> "$GITHUB_OUTPUT"
+      - name: The series applies to this version's sources
+        run: python3 tools/check_series.py "${{ steps.core.outputs.major }}"
   build-1:
+    needs: resolve
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -27,12 +63,13 @@ jobs:
         id: stage
         uses: ./.github/actions/stage
         with:
+          major: ${{ needs.resolve.outputs.major }}
           finished: false
           from_artifact: false
     outputs:
       finished: ${{ steps.stage.outputs.finished }}
   build-2:
-    needs: build-1
+    needs: [resolve, build-1]
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -43,12 +80,13 @@ jobs:
         id: stage
         uses: ./.github/actions/stage
         with:
+          major: ${{ needs.resolve.outputs.major }}
           finished: ${{ needs.build-1.outputs.finished }}
           from_artifact: true
     outputs:
       finished: ${{ steps.stage.outputs.finished }}
   build-3:
-    needs: build-2
+    needs: [resolve, build-2]
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -59,12 +97,13 @@ jobs:
         id: stage
         uses: ./.github/actions/stage
         with:
+          major: ${{ needs.resolve.outputs.major }}
           finished: ${{ needs.build-2.outputs.finished }}
           from_artifact: true
     outputs:
       finished: ${{ steps.stage.outputs.finished }}
   build-4:
-    needs: build-3
+    needs: [resolve, build-3]
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -75,12 +114,13 @@ jobs:
         id: stage
         uses: ./.github/actions/stage
         with:
+          major: ${{ needs.resolve.outputs.major }}
           finished: ${{ needs.build-3.outputs.finished }}
           from_artifact: true
     outputs:
       finished: ${{ steps.stage.outputs.finished }}
   build-5:
-    needs: build-4
+    needs: [resolve, build-4]
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -91,12 +131,13 @@ jobs:
         id: stage
         uses: ./.github/actions/stage
         with:
+          major: ${{ needs.resolve.outputs.major }}
           finished: ${{ needs.build-4.outputs.finished }}
           from_artifact: true
     outputs:
       finished: ${{ steps.stage.outputs.finished }}
   build-6:
-    needs: build-5
+    needs: [resolve, build-5]
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -107,12 +148,13 @@ jobs:
         id: stage
         uses: ./.github/actions/stage
         with:
+          major: ${{ needs.resolve.outputs.major }}
           finished: ${{ needs.build-5.outputs.finished }}
           from_artifact: true
     outputs:
       finished: ${{ steps.stage.outputs.finished }}
   build-7:
-    needs: build-6
+    needs: [resolve, build-6]
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -123,12 +165,13 @@ jobs:
         id: stage
         uses: ./.github/actions/stage
         with:
+          major: ${{ needs.resolve.outputs.major }}
           finished: ${{ needs.build-6.outputs.finished }}
           from_artifact: true
     outputs:
       finished: ${{ steps.stage.outputs.finished }}
   build-8:
-    needs: build-7
+    needs: [resolve, build-7]
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -139,12 +182,13 @@ jobs:
         id: stage
         uses: ./.github/actions/stage
         with:
+          major: ${{ needs.resolve.outputs.major }}
           finished: ${{ needs.build-7.outputs.finished }}
           from_artifact: true
     outputs:
       finished: ${{ steps.stage.outputs.finished }}
   build-9:
-    needs: build-8
+    needs: [resolve, build-8]
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -155,12 +199,13 @@ jobs:
         id: stage
         uses: ./.github/actions/stage
         with:
+          major: ${{ needs.resolve.outputs.major }}
           finished: ${{ needs.build-8.outputs.finished }}
           from_artifact: true
     outputs:
       finished: ${{ steps.stage.outputs.finished }}
   build-10:
-    needs: build-9
+    needs: [resolve, build-9]
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -171,12 +216,13 @@ jobs:
         id: stage
         uses: ./.github/actions/stage
         with:
+          major: ${{ needs.resolve.outputs.major }}
           finished: ${{ needs.build-9.outputs.finished }}
           from_artifact: true
     outputs:
       finished: ${{ steps.stage.outputs.finished }}
   build-11:
-    needs: build-10
+    needs: [resolve, build-10]
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -187,12 +233,13 @@ jobs:
         id: stage
         uses: ./.github/actions/stage
         with:
+          major: ${{ needs.resolve.outputs.major }}
           finished: ${{ needs.build-10.outputs.finished }}
           from_artifact: true
     outputs:
       finished: ${{ steps.stage.outputs.finished }}
   build-12:
-    needs: build-11
+    needs: [resolve, build-11]
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -203,12 +250,13 @@ jobs:
         id: stage
         uses: ./.github/actions/stage
         with:
+          major: ${{ needs.resolve.outputs.major }}
           finished: ${{ needs.build-11.outputs.finished }}
           from_artifact: true
     outputs:
       finished: ${{ steps.stage.outputs.finished }}
   build-13:
-    needs: build-12
+    needs: [resolve, build-12]
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -219,12 +267,13 @@ jobs:
         id: stage
         uses: ./.github/actions/stage
         with:
+          major: ${{ needs.resolve.outputs.major }}
           finished: ${{ needs.build-12.outputs.finished }}
           from_artifact: true
     outputs:
       finished: ${{ steps.stage.outputs.finished }}
   build-14:
-    needs: build-13
+    needs: [resolve, build-13]
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -235,12 +284,13 @@ jobs:
         id: stage
         uses: ./.github/actions/stage
         with:
+          major: ${{ needs.resolve.outputs.major }}
           finished: ${{ needs.build-13.outputs.finished }}
           from_artifact: true
     outputs:
       finished: ${{ steps.stage.outputs.finished }}
   build-15:
-    needs: build-14
+    needs: [resolve, build-14]
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -251,12 +301,13 @@ jobs:
         id: stage
         uses: ./.github/actions/stage
         with:
+          major: ${{ needs.resolve.outputs.major }}
           finished: ${{ needs.build-14.outputs.finished }}
           from_artifact: true
     outputs:
       finished: ${{ steps.stage.outputs.finished }}
   build-16:
-    needs: build-15
+    needs: [resolve, build-15]
     runs-on: windows-2022
     timeout-minutes: 360
     steps:
@@ -267,6 +318,7 @@ jobs:
         id: stage
         uses: ./.github/actions/stage
         with:
+          major: ${{ needs.resolve.outputs.major }}
           finished: ${{ needs.build-15.outputs.finished }}
           from_artifact: true
     outputs:

@@ -1,5 +1,5 @@
 # Applied in this order by build.py (ungoogled-chromium's utils/patches.py), on Google's lite tarball of
-# ungoogled-chromium/chromium_version.txt.
+# versions/158/chromium_version.txt.
 #
 # 1. The Fury fingerprint series (BSD-3, furyteamtop/fury-antidetect-browser core/patches @ 0f4644c), its own order.
 fury/0001-fp-config-plumbing.patch

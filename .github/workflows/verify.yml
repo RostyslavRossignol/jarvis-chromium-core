@@ -1,5 +1,7 @@
 # After a build: unpack its package on a clean Windows runner, check its sha256, run verify/verify.mjs (functional claims, local
 # pages only), and — only if every claim holds — publish the package as a GitHub release for Jarvis's Multi-Core Manager.
+# The checks are those of the commit the build was made from, and they are told the version the package is named after: the
+# core must say that version in its User-Agent and Client Hints.
 name: verify
 on:
   workflow_run:
@@ -21,7 +23,19 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
+      - name: Which commit was built
+        id: built
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
+        run: |
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN" | ConvertFrom-Json
+          if ($run.path -notlike '.github/workflows/build.yml*') { throw "run $env:RUN is $($run.path), not a build" }
+          "sha=$($run.head_sha)" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
       - uses: actions/checkout@v5
+        with:
+          ref: ${{ steps.built.outputs.sha }}
       - uses: actions/setup-node@v5
         with:
           node-version: '24'
@@ -43,10 +57,15 @@ jobs:
           $chrome = Get-ChildItem core -Recurse -Filter chrome.exe | Select-Object -First 1
           "CHROME=$($chrome.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
           "PACKAGE=$($zip.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          # jarvis-chromium-core_<chromium version>-<revision>_windows_x64.zip
+          if ($zip.Name -notmatch '^jarvis-chromium-core_((\d+\.\d+\.\d+\.\d+)-(\d+))_windows_x64\.zip$') { throw "unexpected package name: $($zip.Name)" }
+          "CORE_TAG=$($Matches[1])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "CORE_VERSION=$($Matches[2])" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          if ($chrome.VersionInfo.ProductVersion -ne $Matches[2]) { throw "chrome.exe is $($chrome.VersionInfo.ProductVersion), the package says $($Matches[2])" }
           # chrome.exe --version prints nothing on Windows (it would start a browser): read the file's own version instead.
           Write-Host "chrome.exe $($chrome.VersionInfo.ProductVersion), $([math]::Round($zip.Length / 1MB)) MB package, sha256 $got"
       - name: Functional claims
-        run: node verify/verify.mjs "$env:CHROME"
+        run: node verify/verify.mjs "$env:CHROME" "$env:CORE_VERSION"
         shell: pwsh
       - name: Keep the results
         if: always()
@@ -70,6 +89,7 @@ jobs:
             exit 0
           }
           $tag = $run.head_branch
+          if ($tag -ne $env:CORE_TAG) { throw "the build of tag $tag made the package $env:CORE_TAG" }
           gh release create $tag "$env:PACKAGE" "$env:PACKAGE.sha256" verify-results.json `
             --repo $env:GITHUB_REPOSITORY --title "Chromium core $tag" --prerelease `
             --notes "Built by run $env:RUN; every claim of verify/verify.mjs held on a clean Windows runner (verify run ${{ github.run_id }}). Not code-signed."
