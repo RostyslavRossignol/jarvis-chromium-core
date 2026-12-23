@@ -44,7 +44,11 @@ async function run() {
     }
 
     await exec.exec('python', ['-m', 'pip', 'install', 'httplib2==0.22.0', 'clang==21.1.7'], {cwd: ROOT, ignoreReturnCode: true});
-    const retCode = await exec.exec('python', ['build.py', major, '--ci', '-j', '2'], {cwd: ROOT, ignoreReturnCode: true});
+    // The end of the build's output is kept: a failed stage says why in its annotation, which anyone may read (the log needs a sign-in).
+    let tail = '';
+    const keep = data => { tail = (tail + data.toString()).slice(-6000); };
+    const retCode = await exec.exec('python', ['build.py', major, '--ci', '-j', '2'],
+        {cwd: ROOT, ignoreReturnCode: true, listeners: {stdout: keep, stderr: keep}});
     if (retCode === 0) {
         core.setOutput('finished', true);
         const globber = await glob.create(`${ROOT}\\build\\jarvis-chromium-core_*`, {matchDirectories: false});
@@ -55,6 +59,10 @@ async function run() {
         await upload(artifact, STATE, [`${ROOT}\\artifacts.zip`], ROOT);
         core.setOutput('finished', false);
     } else {
+        const lines = tail.split(/\r?\n/).filter(line => line.trim());
+        const errors = lines.filter(line => /error|FAILED|fatal|Traceback|Exception|rejects|not found|cannot/i.test(line)).slice(-25);
+        core.error(`Errors:\n${errors.join('\n').slice(-3000)}`);
+        core.error(`Last lines:\n${lines.slice(-30).join('\n').slice(-3500)}`);
         throw new Error(`Build failed with exit code ${retCode}`);
     }
 }
