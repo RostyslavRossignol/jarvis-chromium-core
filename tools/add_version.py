@@ -40,8 +40,10 @@ _UGCW_LEFT_OUT = (
     'windows-fix-building-without-safebrowsing.patch',
     'windows-compile-mini-installer.patch',
     'windows-disable-download-warning-prompt.patch',
-    'windows-disable-private-verification-tokens.patch',
 )
+# Needed to build where the tree has no crubit (before 157): without it gn does not resolve athm_ffi_bindings. From 157 on
+# the bindings are built, and the feature stays as Chrome has it.
+_UGCW_LEFT_OUT_FROM = {'windows-disable-private-verification-tokens.patch': 157}
 # The build-only flags of ungoogled-chromium's flags.gn, added to ungoogled-chromium-windows's flags.windows.gn -- each
 # only while ungoogled-chromium itself still sets it at that version (gn refuses an arg the tree no longer declares).
 # Its flags that change what pages see (enable_reporting=false, enable_mdns=false, safe_browsing_mode=0, ...) are not
@@ -145,8 +147,9 @@ def main():
     # 2. ungoogled-chromium-windows: the toolchain, and its build-only patches in its order.
     _write(target / 'downloads.ini', _git(ugcw, 'show', args.ugcw + ':downloads.ini', text=False))
     ugcw_series = _series_names(_git(ugcw, 'show', args.ugcw + ':patches/series'))
-    ugcw_taken = [name for name in ugcw_series if name.rsplit('/', 1)[-1] not in _UGCW_LEFT_OUT]
-    ugcw_left = [name.rsplit('/', 1)[-1] for name in ugcw_series if name.rsplit('/', 1)[-1] in _UGCW_LEFT_OUT]
+    left_out = set(_UGCW_LEFT_OUT) | {name for name, since in _UGCW_LEFT_OUT_FROM.items() if int(major) >= since}
+    ugcw_taken = [name for name in ugcw_series if name.rsplit('/', 1)[-1] not in left_out]
+    ugcw_left = [name.rsplit('/', 1)[-1] for name in ugcw_series if name.rsplit('/', 1)[-1] in left_out]
     for name in ugcw_taken:
         _write(patches / name, _git(ugcw, 'show', '{}:patches/{}'.format(args.ugcw, name), text=False))
 

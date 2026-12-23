@@ -47,7 +47,7 @@ fury/0906-translate-without-api-key.patch
 fury/0908-extensions-except-keeps-the-rest.patch
 #
 # 2. Build fixes for Windows from ungoogled-chromium-windows 156.0.8078.79-1.1 (BSD-3) -- the ones that change how the
-#    tree builds with its toolchain, not how the browser behaves. Left out: disable-encryption, disable-machine-id, compile-mini-installer, disable-download-warning-prompt, fix-building-without-safebrowsing, disable-private-verification-tokens.
+#    tree builds with its toolchain, not how the browser behaves. Left out: disable-encryption, disable-machine-id, compile-mini-installer, disable-download-warning-prompt, fix-building-without-safebrowsing. disable-private-verification-tokens is taken: without it gn does not resolve athm_ffi_bindings (no crubit before 157).
 ungoogled-chromium/windows/windows-disable-reorder-fix-linking.patch
 ungoogled-chromium/windows/windows-disable-win-build-output.patch
 ungoogled-chromium/windows/windows-disable-rcpy.patch
@@ -69,6 +69,7 @@ ungoogled-chromium/windows/windows-fix-unsupported-llvm-flags.patch
 ungoogled-chromium/windows/windows-fix-building-without-crubit.patch
 ungoogled-chromium/windows/windows-fix-python.patch
 ungoogled-chromium/windows/windows-fix-typescript-lib-dom.patch
+ungoogled-chromium/windows/windows-disable-private-verification-tokens.patch
 #
 # 3. Jarvis.
 jarvis/0001-win-fp-crt-fd.patch
