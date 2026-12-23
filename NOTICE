@@ -4,15 +4,17 @@ This repository contains no Chromium source code of its own; the build downloads
 
 Third-party material included here:
 
-1. patches/fury/ -- the Fury fingerprint patch series, furyteamtop/fury-antidetect-browser core/patches at commit
-   0f4644c (2026-11-28). Copyright 2026 Bogdan Shapovalov and the Fury authors. BSD-3-Clause, see
-   patches/fury/LICENSE and patches/fury/NOTICE.fury (which also explains why the series, unlike the rest of Fury,
-   is BSD-3-Clause). The patches are unmodified.
+1. versions/<major>/patches/fury/ -- the Fury fingerprint patch series, furyteamtop/fury-antidetect-browser
+   core/patches, at the commit versions/<major>/SOURCES.md names. Copyright 2026 Bogdan Shapovalov and the Fury
+   authors. BSD-3-Clause, see patches/fury/LICENSE and patches/fury/NOTICE.fury in each version (which also explains
+   why the series, unlike the rest of Fury, is BSD-3-Clause). The patches are unmodified, except where SOURCES.md
+   says a hunk was given another Chromium version's context ("Ported").
 
-2. patches/ungoogled-chromium/windows/, downloads.ini, and the CI scheme in .github/ -- from
-   ungoogled-software/ungoogled-chromium-windows 158.0.8127.88-1.1. Copyright The ungoogled-chromium Authors.
-   BSD-3-Clause, see LICENSE.ungoogled-chromium-windows. The patches and downloads.ini are unmodified; the CI files
-   are adapted (paths, artifact names, packaging, a signature check on the Windows SDK installer).
+2. versions/<major>/patches/ungoogled-chromium/windows/, versions/<major>/downloads.ini, and the CI scheme in
+   .github/ -- from ungoogled-software/ungoogled-chromium-windows, at the tag SOURCES.md names. Copyright The
+   ungoogled-chromium Authors. BSD-3-Clause, see LICENSE.ungoogled-chromium-windows. The patches and downloads.ini are
+   unmodified; the CI files are adapted (paths, artifact names, packaging, one core a run, a signature check on the
+   Windows SDK installer).
 
 3. ungoogled-chromium/utils/ and ungoogled-chromium/downloads.ini -- from ungoogled-software/ungoogled-chromium
    158.0.8127.88-1. Copyright The ungoogled-chromium Authors. BSD-3-Clause, see ungoogled-chromium/LICENSE.
