@@ -20,16 +20,20 @@ fury/0070-webrtc-policy.patch
 fury/0080-timezone-icu.patch
 fury/0081-intl-locale.patch
 fury/0082-geolocation.patch
+fury/0083-last-modified-timezone.patch
 fury/0090-permissions-consistency.patch
 fury/0110-os-crypt-key.patch
 fury/0120-performance-memory.patch
 fury/0121-battery-status.patch
+fury/0122-network-information.patch
 fury/0300-remove-cdc-vars.patch
 fury/0302-devtools-lock.patch
 fury/0303-data-export-lock.patch
 fury/0900-branding.patch
 fury/0901-disable-google-services.patch
 fury/0902-no-api-keys-infobar.patch
+fury/0906-translate-without-api-key.patch
+fury/0908-extensions-except-keeps-the-rest.patch
 #
 # 2. Build fixes for Windows from ungoogled-chromium-windows 153.0.8010.52-1.1 (BSD-3) -- the ones that change how the
 #    tree builds with its toolchain, not how the browser behaves. Left out: disable-encryption, disable-machine-id, compile-mini-installer, disable-download-warning-prompt, fix-building-without-safebrowsing.
