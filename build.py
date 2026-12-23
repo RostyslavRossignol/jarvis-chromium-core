@@ -295,14 +295,57 @@ def main():
     ninja_commandline = ['third_party\\ninja\\ninja.exe']
     if args.thread_count is not None:
         ninja_commandline += ['-j', str(args.thread_count)]
+    deadline = time.monotonic() + 3.5 * 60 * 60  # one stage's building time, the canary's included
+    _canary(core, ninja_commandline + ['-C', 'out\\Default'], deadline if args.ci else None)
     ninja_commandline += ['-C', 'out\\Default', 'chrome']
 
     if args.ci:
-        _run_build_process_timeout(*ninja_commandline, timeout=3.5 * 60 * 60)
+        _run_build_process_timeout(*ninja_commandline, timeout=max(60, deadline - time.monotonic()))
         os.chdir(_ROOT_DIR)
         subprocess.run([sys.executable, 'package.py', core.major], check=True)
     else:
         _run_build_process(*ninja_commandline)
+
+
+def _canary(core, ninja, deadline):
+    """
+    Compiles first the sources our own patches touch (the Fury series and jarvis/, not ungoogled-chromium's, which its
+    authors built): a build is a day and a half, and a patch that applies but does not compile must say so in its first
+    hours, not at the file's turn. What is compiled here is kept, so nothing is built twice. Done once a build tree.
+    """
+    marker = Path('out', 'Default', 'jarvis_canary_done')
+    if marker.exists():
+        return
+    touched = set()
+    for patch in patches.generate_patches_from_series(core.patches, resolve=True):
+        if Path(patch).parent.name not in ('fury', 'jarvis'):
+            continue
+        for line in Path(patch).read_text(encoding='utf-8', errors='replace').splitlines():
+            if line.startswith('+++ b/') and line.split('\t')[0].rstrip().endswith(('.cc', '.cpp')):
+                touched.add(line[6:].split('\t')[0].strip())
+    listed = subprocess.run(ninja + ['-t', 'inputs', 'chrome'], capture_output=True, encoding='utf-8', errors='replace')
+    if listed.returncode != 0:
+        get_logger().warning('Canary skipped: ninja does not list inputs (%s)', listed.stderr.strip()[:200])
+        return
+    known = set(line.strip().replace('\\', '/') for line in listed.stdout.splitlines())
+    targets = sorted('../../%s^' % path for path in touched if '../../' + path in known)
+    get_logger().info('Canary: %d of the %d sources the patches touch are in this build; compiling them first',
+                      len(targets), len(touched))
+    failed = False
+    for start in range(0, len(targets), 40):  # cmd.exe takes 8191 characters a line
+        command = ninja + ['-k', '0'] + targets[start:start + 40]
+        try:
+            if deadline is None:
+                _run_build_process(*command)
+            else:
+                _run_build_process_timeout(*command, timeout=max(60, deadline - time.monotonic()))
+        except _BuildTimeout:
+            raise
+        except (RuntimeError, subprocess.CalledProcessError):
+            failed = True
+    if failed:
+        raise RuntimeError('Canary: a patched source does not compile (see the errors above)')
+    marker.write_text('done\n', encoding=ENCODING)
 
 
 if __name__ == '__main__':
