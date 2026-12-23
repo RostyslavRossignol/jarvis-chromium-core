@@ -1,0 +1,828 @@
+# Origin:  Jarvis Browser (this repository). License: BSD-3-Clause, see LICENSE.
+# Applies after the Fury series (patches/fury), on top of its 0030-canvas-noise and 0031-webgl-params.
+# Capability: noise.webglSeed
+#
+# What a page reads back from a WebGL, WebGL 2 or WebGPU canvas is a picture of the real video card. The Fury series spoofs the
+# card's names and limits (0031) and noises the picture two different ways: readPixels and a copy drawn into a 2D canvas move
+# edge coverage only (partly transparent pixels), toDataURL/toBlob/convertToBlob use the 2D canvas's rule. So
+#   * a scene that is opaque everywhere -- the usual fingerprint, a shaded triangle on a cleared background -- comes out of
+#     readPixels exactly as the real GPU drew it, whatever card the profile claims;
+#   * readPixels and toDataURL of one canvas disagree on opaque pixels, which no browser does;
+#   * WebGL 2's readPixels into a pixel pack buffer, read with getBufferSubData, is not noised at all;
+#   * with premultipliedAlpha: false the coverage rule rescales colour bytes that are not premultiplied.
+#
+# With the config key `noise.webglSeed` (an int, like the other seeds) every one of those paths is decided by one function,
+# third_party/blink/renderer/platform/graphics/jarvis_gpu_noise.h, from the bytes the drawing buffer holds:
+#   * coverage of partly covered pixels, as Fury (alpha alone where the buffer is not premultiplied);
+#   * `noise.webglLevel` >= 1 (default 1): opaque pixels that are a blend across a contrast edge -- antialiasing between two
+#     opaque surfaces -- move one colour channel by one, staying between the two sides;
+#   * `noise.webglLevel` 2: also the corner pixels of one-level steps of smooth ramps (shaded interiors), in one direction per
+#     seed and channel, so ramps stay monotonic. Off by default: interiors are what Fury measured pixelscan to check.
+#     `noise.webglLevel` 0 is coverage only.
+# Flat areas and transparent pixels are never touched; the decision depends on a pixel's own value, never its position, so the
+# same picture read upside down, twice, through another path or after a restart is the same, and another seed gives another.
+#
+# WITHOUT the key nothing changes: every path runs Fury's code with noise.canvasSeed, byte for byte as before. The header was
+# compiled and its rules tested outside Chromium (flat fills and aliased edges untouched, vertical-flip invariance, ramps stay
+# monotonic, the encoder path equals readPixels on opaque scenes); the call sites could not be compiled here.
+#
+# Not covered, and said in README.md: readbacks in other formats than RGBA/UNSIGNED_BYTE (float buffers), a pixel pack buffer
+# read in pieces or read into twice, WebGPU's own buffer readbacks, a WebGL canvas turned into an ImageBitmap or a video
+# stream first (those take the 2D canvas's noise or none), partial reads next to a whole read (the outermost ring of a region
+# is decided without its outside neighbours, as in Fury), timing, and whatever of the real GPU's rasterisation lies in shaded
+# interiors at level 1.
+diff --git a/third_party/blink/renderer/platform/graphics/jarvis_gpu_noise.h b/third_party/blink/renderer/platform/graphics/jarvis_gpu_noise.h
+new file mode 100644
+--- /dev/null
++++ b/third_party/blink/renderer/platform/graphics/jarvis_gpu_noise.h
+@@ -0,0 +1,405 @@
++// Copyright 2026 The Jarvis Browser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_JARVIS_GPU_NOISE_H_
++#define THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_JARVIS_GPU_NOISE_H_
++
++#include <algorithm>
++#include <array>
++#include <cstddef>
++#include <cstdint>
++#include <optional>
++#include <utility>
++#include <vector>
++
++#include "base/compiler_specific.h"
++#include "base/containers/span.h"
++#include "components/fury/fury_config.h"
++#include "third_party/blink/renderer/platform/graphics/fury_flat.h"
++#include "third_party/blink/renderer/platform/wtf/vector.h"
++#include "third_party/skia/include/core/SkImageInfo.h"
++#include "third_party/skia/include/core/SkPixmap.h"
++
++// Noise for what a page reads back from a canvas the GPU drew: WebGL, WebGL 2
++// and WebGPU contexts, through readPixels (into an array or into a pixel pack
++// buffer), toDataURL, toBlob, convertToBlob and a copy drawn into a 2D canvas.
++//
++// It is in use only when the fingerprint config carries "noise.webglSeed".
++// Without that key every one of those paths does exactly what the Fury series
++// does (fury_flat.h, keyed by noise.canvasSeed), so a profile whose agent
++// does not know this file reads the same pixels as before.
++//
++// With the key, ONE function decides every path, from the bytes the drawing
++// buffer holds, so a picture read two ways is the same picture -- Fury gives
++// readPixels edge coverage only and toDataURL its 2D rule, and a page that
++// compares the two finds opaque pixels that differ:
++//
++//   * a partly covered pixel (0 < alpha < 255) different from every neighbour
++//     has its coverage moved one step: Fury's own rule and its own code where
++//     the buffer is premultiplied; where the context was created with
++//     premultipliedAlpha: false only alpha moves, because the colour bytes are
++//     not scaled by it (Fury's rule scales them, and clamps a colour above
++//     alpha down to it);
++//
++//   * "noise.webglLevel" >= 1 (the default): an OPAQUE pixel that is a blend
++//     across an edge -- different from all four neighbours, all of them opaque,
++//     every colour channel between the two opposite neighbours' and one channel
++//     at least kEdgeContrast apart with two levels to spare on either side --
++//     has that channel moved by one. That is what antialiasing (multisample
++//     resolve, a filtered texture, a shader's own smoothstep) produces between
++//     two surfaces, and where two GPUs round differently. A scene that is
++//     opaque everywhere -- the usual fingerprint: a shaded triangle on a
++//     cleared background -- has no partly covered pixel at all and was read
++//     back exactly as the real GPU drew it;
++//
++//   * "noise.webglLevel" >= 2: an opaque pixel on the corner of a one-level
++//     step of a smooth ramp moves to the other side of the step, one colour
++//     channel, always in the same direction for one seed. The ramp stays
++//     monotonic along both axes; the boundary between two levels runs one
++//     pixel differently, as it does between two interpolators. Level 1 leaves
++//     shaded interiors exact (Fury measured that isolated +/-1 in a ramp is
++//     what pixelscan calls masking); this is the only rule that touches them,
++//     and it is off until it has been measured against the checkers.
++//
++// As in fury_flat.h: transparent pixels and flat areas are never touched, and
++// which pixels move is decided by what is there, never by where -- the hash
++// takes the pixel's own value. So a picture read upside down (readPixels
++// against toDataURL), read twice, or copied and read again is noised the same,
++// and the two opposite pairs of neighbours are treated alike.
++//
++// A region is its own world, as in Fury's readPixels: neighbours outside what
++// was read are not considered, and the opaque rules leave the outermost ring
++// of the region alone.
++namespace jarvis_gpu {
++
++struct Settings {
++  uint64_t seed = 0;
++  int level = 1;
++};
++
++// The settings from the active config; false when there is no config or it
++// does not carry noise.webglSeed -- the caller then takes Fury's own path.
++inline bool GetSettings(Settings* out) {
++  const fury::FuryConfig* config = fury::FuryConfig::Get();
++  if (!config) {
++    return false;
++  }
++  std::optional<int> seed = config->GetInt("noise.webglSeed");
++  if (!seed.has_value()) {
++    return false;
++  }
++  // A signed int because JSON has no unsigned type, as for the other seeds.
++  out->seed = static_cast<uint64_t>(static_cast<uint32_t>(*seed));
++  std::optional<int> level = config->GetInt("noise.webglLevel");
++  out->level = level.has_value() ? std::clamp(*level, 0, 2) : 1;
++  return true;
++}
++
++inline constexpr int kEdgeContrast = 32;
++
++// The opaque rules. `original` and `noised` hold the same width x height
++// 4-byte pixels, rows `row_bytes` apart.
++inline void ApplyOpaque(const Settings& settings,
++                        base::span<const uint8_t> original,
++                        base::span<uint8_t> noised,
++                        size_t row_bytes,
++                        int width,
++                        int height,
++                        bool bgra) {
++  if (settings.level < 1 || width < 3 || height < 3) {
++    return;
++  }
++  // Red, green, blue -> the byte inside a pixel.
++  const std::array<size_t, 3> byte_of = {bgra ? size_t{2} : size_t{0},
++                                         size_t{1},
++                                         bgra ? size_t{0} : size_t{2}};
++  std::array<int, 3> step_direction = {1, 1, 1};
++  for (size_t c = 0; c < 3; ++c) {
++    step_direction[c] =
++        (fury_flat::Mix(settings.seed ^ (uint64_t{0x4a5256} + c)) & 1) ? 1 : -1;
++  }
++  for (int y = 1; y + 1 < height; ++y) {
++    for (int x = 1; x + 1 < width; ++x) {
++      const size_t p =
++          static_cast<size_t>(y) * row_bytes + static_cast<size_t>(x) * 4;
++      const size_t l = p - 4;
++      const size_t r = p + 4;
++      const size_t u = p - row_bytes;
++      const size_t d = p + row_bytes;
++      // d is the last of the five.
++      if (d + 3 >= original.size() || d + 3 >= noised.size()) {
++        continue;
++      }
++      if (original[p + 3] != 255 || original[l + 3] != 255 ||
++          original[r + 3] != 255 || original[u + 3] != 255 ||
++          original[d + 3] != 255) {
++        continue;
++      }
++      const uint64_t key =
++          static_cast<uint64_t>(original[p + byte_of[0]]) |
++          static_cast<uint64_t>(original[p + byte_of[1]]) << 8 |
++          static_cast<uint64_t>(original[p + byte_of[2]]) << 16 |
++          uint64_t{2} << 32;
++      const uint64_t hash = fury_flat::Mix(settings.seed ^ key);
++      if (hash & 1) {
++        continue;
++      }
++      auto same = [&](size_t q) {
++        return original[p] == original[q] &&
++               original[p + 1] == original[q + 1] &&
++               original[p + 2] == original[q + 2];
++      };
++      // How far apart a and b are in the channel that will move, when this
++      // pixel is a blend of the two; 0 when it is not.
++      auto blend = [&](size_t a, size_t b, size_t* moved) {
++        int best = 0;
++        for (size_t c = 0; c < 3; ++c) {
++          const size_t i = byte_of[c];
++          const int va = original[a + i];
++          const int vb = original[b + i];
++          const int vp = original[p + i];
++          const int lo = std::min(va, vb);
++          const int hi = std::max(va, vb);
++          if (vp < lo || vp > hi) {
++            return 0;
++          }
++          if (hi - lo > best && vp - lo >= 2 && hi - vp >= 2) {
++            best = hi - lo;
++            *moved = i;
++          }
++        }
++        return best;
++      };
++      if (!same(l) && !same(r) && !same(u) && !same(d)) {
++        size_t across = 0;
++        size_t down = 0;
++        const int contrast_across = blend(l, r, &across);
++        const int contrast_down = blend(u, d, &down);
++        if (std::max(contrast_across, contrast_down) >= kEdgeContrast) {
++          const size_t i = contrast_across >= contrast_down ? across : down;
++          // Two levels to spare on either side: it stays between the two.
++          noised[p + i] =
++              static_cast<uint8_t>(original[p + i] + ((hash & 2) ? 1 : -1));
++          continue;
++        }
++      }
++      if (settings.level < 2) {
++        continue;
++      }
++      const size_t c = static_cast<size_t>((hash >> 8) % 3);
++      const size_t i = byte_of[c];
++      const int value = original[p + i];
++      const int target = value + step_direction[c];
++      if (target < 0 || target > 255) {
++        continue;
++      }
++      // One of the pair is at this pixel's level and the other at the target:
++      // the pixel is the last of its level along that axis.
++      auto steps = [&](size_t a, size_t b) {
++        const int va = original[a + i];
++        const int vb = original[b + i];
++        return (va == value && vb == target) || (vb == value && va == target);
++      };
++      // The target lies between the pair: no new bump along that axis.
++      auto holds = [&](size_t a, size_t b) {
++        const int va = original[a + i];
++        const int vb = original[b + i];
++        return target >= std::min(va, vb) && target <= std::max(va, vb);
++      };
++      if ((steps(l, r) && holds(u, d)) || (steps(u, d) && holds(l, r))) {
++        noised[p + i] = static_cast<uint8_t>(target);
++      }
++    }
++  }
++}
++
++// Coverage of partly covered pixels whose colour bytes are NOT premultiplied:
++// the pixels and the decisions of fury_flat::ApplyEdgeNoise, but alpha alone
++// moves.
++inline void ApplyCoverageUnpremultiplied(uint64_t seed,
++                                         base::span<const uint8_t> original,
++                                         base::span<uint8_t> noised,
++                                         size_t row_bytes,
++                                         int width,
++                                         int height) {
++  static constexpr std::array<std::pair<int, int>, 4> kNeighbours = {
++      {{-1, 0}, {1, 0}, {0, -1}, {0, 1}}};
++  for (int y = 0; y < height; ++y) {
++    for (int x = 0; x < width; ++x) {
++      const size_t p =
++          static_cast<size_t>(y) * row_bytes + static_cast<size_t>(x) * 4;
++      if (p + 3 >= original.size() || p + 3 >= noised.size()) {
++        continue;
++      }
++      const int alpha = original[p + 3];
++      if (alpha == 0 || alpha == 255) {
++        continue;
++      }
++      bool none_equal = true;
++      bool any = false;
++      for (const auto& step : kNeighbours) {
++        const int qx = x + step.first;
++        const int qy = y + step.second;
++        if (qx < 0 || qy < 0 || qx >= width || qy >= height) {
++          continue;
++        }
++        const size_t q =
++            static_cast<size_t>(qy) * row_bytes + static_cast<size_t>(qx) * 4;
++        if (q + 3 >= original.size()) {
++          continue;
++        }
++        any = true;
++        if (original[p] == original[q] && original[p + 1] == original[q + 1] &&
++            original[p + 2] == original[q + 2] &&
++            original[p + 3] == original[q + 3]) {
++          none_equal = false;
++        }
++      }
++      if (!any || !none_equal) {
++        continue;
++      }
++      const uint64_t hash = fury_flat::Mix(
++          seed ^ ((uint64_t{1} << 32) | static_cast<uint64_t>(alpha)));
++      if (hash & 1) {
++        continue;
++      }
++      const int next = (hash & 2) ? alpha + 1 : alpha - 1;
++      noised[p + 3] = static_cast<uint8_t>(std::clamp(next, 1, 254));
++    }
++  }
++}
++
++// Noises `noised`, which holds the same bytes as `original`: width x height
++// 4-byte pixels, rows `row_bytes` apart, colour bytes premultiplied or not.
++inline void Apply(const Settings& settings,
++                  base::span<const uint8_t> original,
++                  base::span<uint8_t> noised,
++                  size_t row_bytes,
++                  int width,
++                  int height,
++                  bool bgra,
++                  bool premultiplied) {
++  if (width <= 0 || height <= 0 || row_bytes < static_cast<size_t>(width) * 4) {
++    return;
++  }
++  if (premultiplied) {
++    fury_flat::ApplyEdgeNoise(settings.seed, original, noised, row_bytes, 0, 0,
++                              width, height, 0, 0, width, height, width, height,
++                              bgra, /*opaque_blends=*/false);
++  } else {
++    ApplyCoverageUnpremultiplied(settings.seed, original, noised, row_bytes,
++                                 width, height);
++  }
++  ApplyOpaque(settings, original, noised, row_bytes, width, height, bgra);
++}
++
++// Noises RGBA bytes in place: what readPixels has just written. `size` is
++// how many bytes from `pixels` belong to the read -- (height - 1) rows of
++// `row_bytes` and one of width * 4.
++inline void NoiseBytes(const Settings& settings,
++                       uint8_t* pixels,
++                       size_t size,
++                       size_t row_bytes,
++                       int width,
++                       int height,
++                       bool premultiplied) {
++  if (!pixels || width <= 0 || height <= 0 ||
++      row_bytes < static_cast<size_t>(width) * 4 ||
++      size < static_cast<size_t>(height - 1) * row_bytes +
++                 static_cast<size_t>(width) * 4) {
++    return;
++  }
++  // SAFETY: the caller states that `size` bytes at `pixels` are the pixels
++  // just read.
++  base::span<uint8_t> read_back = UNSAFE_BUFFERS(base::span(pixels, size));
++  const std::vector<uint8_t> original(read_back.begin(), read_back.end());
++  Apply(settings, base::span(original), read_back, row_bytes, width, height,
++        /*bgra=*/false, premultiplied);
++}
++
++// Where readPixels puts RGBA / UNSIGNED_BYTE pixels under the PACK_* pixel
++// store parameters: rows `row_bytes` apart, the first pixel `skip` bytes in,
++// `size` bytes from there to the end of the last pixel.
++struct PackedRead {
++  size_t row_bytes = 0;
++  size_t skip = 0;
++  size_t size = 0;
++};
++
++inline PackedRead PackedLayout(int width,
++                               int height,
++                               int alignment,
++                               int row_length,
++                               int skip_pixels,
++                               int skip_rows) {
++  PackedRead layout;
++  if (width <= 0 || height <= 0 || row_length < 0 || skip_pixels < 0 ||
++      skip_rows < 0) {
++    return layout;
++  }
++  layout.row_bytes = static_cast<size_t>(row_length > 0 ? row_length : width) * 4;
++  // Four bytes a pixel: only an alignment of 8 can pad a row.
++  if (alignment == 8 && layout.row_bytes % 8 != 0) {
++    layout.row_bytes += 4;
++  }
++  layout.skip = static_cast<size_t>(skip_rows) * layout.row_bytes +
++                static_cast<size_t>(skip_pixels) * 4;
++  layout.size = static_cast<size_t>(height - 1) * layout.row_bytes +
++                static_cast<size_t>(width) * 4;
++  return layout;
++}
++
++// Noises the pixels an encoder is about to read, into `out`, in the encoder's
++// own format; the counterpart of fury_flat::NoiseForEncoder for a GPU canvas.
++// False, with nothing written, when they are not 8-bit RGBA or BGRA.
++//
++// `native_premultiplied` says how the canvas itself holds its pixels, which is
++// what readPixels returns and so what the noise has to be decided in. The
++// encoder's copy may already be unpremultiplied either way.
++inline bool NoiseForEncoder(const Settings& settings,
++                            const SkPixmap& src,
++                            blink::Vector<uint8_t>& out,
++                            bool native_premultiplied) {
++  const SkColorType type = src.colorType();
++  if (!src.addr() || src.rowBytes() == 0 || src.width() <= 0 ||
++      src.height() <= 0 ||
++      (type != kBGRA_8888_SkColorType && type != kRGBA_8888_SkColorType)) {
++    return false;
++  }
++  const bool bgra = type == kBGRA_8888_SkColorType;
++  const size_t row_bytes = src.rowBytes();
++  const size_t total = row_bytes * static_cast<size_t>(src.height());
++  const bool unpremul = src.alphaType() == kUnpremul_SkAlphaType;
++  blink::Vector<uint8_t> encoder_pixels(static_cast<blink::wtf_size_t>(total));
++  // SAFETY: `src` holds `total` bytes, rowBytes() apart for height() rows.
++  UNSAFE_BUFFERS(std::copy(static_cast<const uint8_t*>(src.addr()),
++                           static_cast<const uint8_t*>(src.addr()) + total,
++                           encoder_pixels.data()));
++  if (unpremul && !native_premultiplied) {
++    // The canvas's own bytes: noised as readPixels noises them.
++    out = encoder_pixels;
++    Apply(settings, base::span(encoder_pixels), base::span(out), row_bytes,
++          src.width(), src.height(), bgra, /*premultiplied=*/false);
++    return true;
++  }
++  const SkImageInfo premul =
++      unpremul ? src.info().makeAlphaType(kPremul_SkAlphaType) : src.info();
++  blink::Vector<uint8_t> original(static_cast<blink::wtf_size_t>(total));
++  SkPixmap original_pixmap(premul, original.data(), row_bytes);
++  if (!src.readPixels(original_pixmap)) {
++    return false;
++  }
++  blink::Vector<uint8_t> noised = original;
++  Apply(settings, base::span(original), base::span(noised), row_bytes,
++        src.width(), src.height(), bgra, /*premultiplied=*/true);
++  out = encoder_pixels;
++  fury_flat::WriteNoised(base::span(original), base::span(noised), row_bytes, 0,
++                         0, src.width(), src.height(), out.data(), row_bytes,
++                         unpremul);
++  return true;
++}
++
++}  // namespace jarvis_gpu
++
++#endif  // THIRD_PARTY_BLINK_RENDERER_PLATFORM_GRAPHICS_JARVIS_GPU_NOISE_H_
+diff --git a/third_party/blink/renderer/platform/graphics/image_data_buffer.h b/third_party/blink/renderer/platform/graphics/image_data_buffer.h
+--- a/third_party/blink/renderer/platform/graphics/image_data_buffer.h
++++ b/third_party/blink/renderer/platform/graphics/image_data_buffer.h
+@@ -59,6 +59,11 @@
+   // `mask`: the canvas rectangles to noise, see fury_flat.h.
+   void ApplyFuryNoise(const Vector<gfx::Rect>& mask);
+ 
++  // Jarvis: the same for a canvas a GPU context drew, by the rule of
++  // jarvis_gpu_noise.h. False, with nothing done, when the config does not
++  // ask for it (no noise.webglSeed): the caller then uses ApplyFuryNoise().
++  bool ApplyJarvisGpuNoise(bool native_premultiplied);
++
+   String ToDataURL(const ImageEncodingMimeType mime_type,
+                    const double& quality) const;
+   bool EncodeImage(const ImageEncodingMimeType mime_type,
+diff --git a/third_party/blink/renderer/platform/graphics/image_data_buffer.cc b/third_party/blink/renderer/platform/graphics/image_data_buffer.cc
+--- a/third_party/blink/renderer/platform/graphics/image_data_buffer.cc
++++ b/third_party/blink/renderer/platform/graphics/image_data_buffer.cc
+@@ -34,6 +34,7 @@
+ 
+ #include "components/fury/fury_noise.h"
+ #include "third_party/blink/renderer/platform/graphics/fury_flat.h"
++#include "third_party/blink/renderer/platform/graphics/jarvis_gpu_noise.h"
+ 
+ #include "base/compiler_specific.h"
+ #include "base/logging.h"
+@@ -151,6 +152,20 @@
+                 pixmap_.rowBytes());
+ }
+ 
++bool ImageDataBuffer::ApplyJarvisGpuNoise(bool native_premultiplied) {
++  jarvis_gpu::Settings settings;
++  if (!jarvis_gpu::GetSettings(&settings)) {
++    return false;
++  }
++  if (is_valid_ &&
++      jarvis_gpu::NoiseForEncoder(settings, pixmap_, fury_noised_pixels_,
++                                  native_premultiplied)) {
++    pixmap_.reset(pixmap_.info(), fury_noised_pixels_.data(),
++                  pixmap_.rowBytes());
++  }
++  return true;
++}
++
+ std::unique_ptr<ImageDataBuffer> ImageDataBuffer::Create(
+     const SkPixmap& pixmap) {
+   std::unique_ptr<ImageDataBuffer> buffer =
+diff --git a/third_party/blink/renderer/core/html/canvas/canvas_rendering_context_host.h b/third_party/blink/renderer/core/html/canvas/canvas_rendering_context_host.h
+--- a/third_party/blink/renderer/core/html/canvas/canvas_rendering_context_host.h
++++ b/third_party/blink/renderer/core/html/canvas/canvas_rendering_context_host.h
+@@ -183,6 +183,13 @@
+     }
+     return false;
+   }
++  // Jarvis: whether this canvas is drawn by a GPU context (WebGL, WebGL 2 or
++  // WebGPU), whose readbacks take the noise of jarvis_gpu_noise.h when the
++  // config asks for it. Any other canvas keeps Fury's noise.
++  // `premultiplied` is then how the context holds its pixels: false only for
++  // a WebGL context created with premultipliedAlpha: false.
++  bool JarvisGpuCanvas(bool* premultiplied) const;
++
+   // Where a readback of this canvas is noised, in canvas pixels.
+   Vector<gfx::Rect> FuryNoiseMask() const {
+     if (!IsRenderingContext2D()) {
+diff --git a/third_party/blink/renderer/core/html/canvas/canvas_rendering_context_host.cc b/third_party/blink/renderer/core/html/canvas/canvas_rendering_context_host.cc
+--- a/third_party/blink/renderer/core/html/canvas/canvas_rendering_context_host.cc
++++ b/third_party/blink/renderer/core/html/canvas/canvas_rendering_context_host.cc
+@@ -154,6 +154,16 @@
+          IsValidImageSize();
+ }
+ 
++bool CanvasRenderingContextHost::JarvisGpuCanvas(bool* premultiplied) const {
++  CanvasRenderingContext* context = RenderingContext();
++  if (!context || !(context->IsWebGL() || context->IsWebGPU())) {
++    return false;
++  }
++  *premultiplied =
++      !context->IsWebGL() || context->CreationAttributes().premultiplied_alpha;
++  return true;
++}
++
+ bool CanvasRenderingContextHost::IsWebGL() const {
+   return RenderingContext() && RenderingContext()->IsWebGL();
+ }
+diff --git a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.h b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.h
+--- a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.h
++++ b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.h
+@@ -42,6 +42,11 @@
+   // `mask` is where the canvas was drawn platform-dependently (see
+   // CanvasRenderingContextHost::FuryNoiseMask).
+   void FuryApplyNoise(bool wanted, const Vector<gfx::Rect>& mask);
++
++  // Jarvis: the same for a canvas a GPU context drew, by the rule of
++  // jarvis_gpu_noise.h. False, with nothing done, when the config does not
++  // ask for it (no noise.webglSeed): the caller then uses FuryApplyNoise().
++  bool JarvisApplyGpuNoise(bool native_premultiplied);
+ 
+   // This enum is used to back an UMA histogram, and should therefore be treated
+   // as append-only. Idle tasks are not implemented for some image types.
+diff --git a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc
+--- a/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc
++++ b/third_party/blink/renderer/core/html/canvas/canvas_async_blob_creator.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "components/fury/fury_noise.h"
+ #include "third_party/blink/renderer/platform/graphics/fury_flat.h"
++#include "third_party/blink/renderer/platform/graphics/jarvis_gpu_noise.h"
+ 
+ #include "base/location.h"
+ #include "base/metrics/histogram_functions.h"
+@@ -252,6 +253,20 @@
+                   src_data_.rowBytes());
+ }
+ 
++bool CanvasAsyncBlobCreator::JarvisApplyGpuNoise(bool native_premultiplied) {
++  jarvis_gpu::Settings settings;
++  if (!jarvis_gpu::GetSettings(&settings)) {
++    return false;
++  }
++  if (static_bitmap_image_loaded_ &&
++      jarvis_gpu::NoiseForEncoder(settings, src_data_, fury_noised_pixels_,
++                                  native_premultiplied)) {
++    src_data_.reset(src_data_.info(), fury_noised_pixels_.data(),
++                    src_data_.rowBytes());
++  }
++  return true;
++}
++
+ void CanvasAsyncBlobCreator::Dispose() {
+   // Eagerly let go of references to prevent retention of these
+   // resources while any remaining posted tasks are queued.
+diff --git a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
+--- a/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
++++ b/third_party/blink/renderer/core/html/canvas/html_canvas_element.cc
+@@ -1442,7 +1442,12 @@
+         ImageDataBuffer::Create(image_bitmap);
+     if (!data_buffer)
+       return String("data:,");
+-    if (FuryWantsCanvasNoise()) {
++    // Jarvis: a GPU canvas takes its own noise when the config asks for it.
++    bool jarvis_premultiplied = true;
++    if (JarvisGpuCanvas(&jarvis_premultiplied) &&
++        data_buffer->ApplyJarvisGpuNoise(jarvis_premultiplied)) {
++      // Noised by jarvis_gpu_noise.h.
++    } else if (FuryWantsCanvasNoise()) {
+       data_buffer->ApplyFuryNoise(FuryNoiseMask());
+     }
+ 
+@@ -1551,7 +1556,12 @@
+         image_bitmap, options,
+         CanvasAsyncBlobCreator::kHTMLCanvasToBlobCallback, callback, start_time,
+         GetExecutionContext());
+-    async_creator->FuryApplyNoise(FuryWantsCanvasNoise(), FuryNoiseMask());
++    // Jarvis: a GPU canvas takes its own noise when the config asks for it.
++    bool jarvis_premultiplied = true;
++    if (!(JarvisGpuCanvas(&jarvis_premultiplied) &&
++          async_creator->JarvisApplyGpuNoise(jarvis_premultiplied))) {
++      async_creator->FuryApplyNoise(FuryWantsCanvasNoise(), FuryNoiseMask());
++    }
+   }
+ 
+   if (async_creator) {
+diff --git a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc b/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
+--- a/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
++++ b/third_party/blink/renderer/core/offscreencanvas/offscreen_canvas.cc
+@@ -578,7 +578,12 @@
+     auto* async_creator = MakeGarbageCollected<CanvasAsyncBlobCreator>(
+         image_bitmap, options, function_type, start_time, execution_context,
+         resolver);
+-    async_creator->FuryApplyNoise(FuryWantsCanvasNoise(), FuryNoiseMask());
++    // Jarvis: a GPU canvas takes its own noise when the config asks for it.
++    bool jarvis_premultiplied = true;
++    if (!(JarvisGpuCanvas(&jarvis_premultiplied) &&
++          async_creator->JarvisApplyGpuNoise(jarvis_premultiplied))) {
++      async_creator->FuryApplyNoise(FuryWantsCanvasNoise(), FuryNoiseMask());
++    }
+     async_creator->ScheduleAsyncBlobCreation(options->quality());
+     return resolver->Promise();
+   }
+diff --git a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
+--- a/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
++++ b/third_party/blink/renderer/modules/canvas/canvas2d/canvas_2d_recorder_context.cc
+@@ -105,6 +105,7 @@
+ #include "third_party/blink/renderer/core/imagebitmap/image_bitmap.h"
+ #include "third_party/blink/renderer/platform/graphics/bitmap_image.h"
+ #include "third_party/blink/renderer/platform/graphics/fury_flat.h"
++#include "third_party/blink/renderer/platform/graphics/jarvis_gpu_noise.h"
+ #include "third_party/blink/renderer/platform/graphics/unaccelerated_static_bitmap_image.h"
+ #include "third_party/blink/renderer/platform/graphics/blend_mode.h"
+ #include "third_party/blink/renderer/platform/graphics/canvas_2d_resource_provider.h"
+@@ -1001,9 +1002,13 @@
+   // pixels and then the 2D canvas's own noise. So the copy is noised as
+   // readPixels is, once, and FuryExactSource keeps the 2D noise off it.
+   uint64_t seed = 0;
++  // Jarvis: with noise.webglSeed the copy takes the GPU canvas's own rule and
++  // seed (jarvis_gpu_noise.h), as its readPixels and toDataURL do.
++  jarvis_gpu::Settings jarvis_settings;
++  const bool jarvis_noise = jarvis_gpu::GetSettings(&jarvis_settings);
+   if (!image || !image->IsStaticBitmapImage() ||
+       !(source->IsCanvasElement() || source->IsOffscreenCanvas()) ||
+-      !fury::GetCanvasNoiseSeed(&seed)) {
++      !(jarvis_noise || fury::GetCanvasNoiseSeed(&seed))) {
+     return image;
+   }
+   auto* host = static_cast<CanvasRenderingContextHost*>(source);
+@@ -1025,9 +1030,15 @@
+     return image;
+   }
+   Vector<uint8_t> noised = original;
+-  fury_flat::ApplyEdgeNoise(seed, base::span(original), base::span(noised),
+-                            row_bytes, 0, 0, w, h, 0, 0, w, h, w, h,
+-                            /*bgra=*/false, /*opaque_blends=*/false);
++  if (jarvis_noise) {
++    jarvis_gpu::Apply(jarvis_settings, base::span(original),
++                      base::span(noised), row_bytes, w, h, /*bgra=*/false,
++                      /*premultiplied=*/true);
++  } else {
++    fury_flat::ApplyEdgeNoise(seed, base::span(original), base::span(noised),
++                              row_bytes, 0, 0, w, h, 0, 0, w, h, w, h,
++                              /*bgra=*/false, /*opaque_blends=*/false);
++  }
+   if (noised == original) {
+     return image;
+   }
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_buffer.h b/third_party/blink/renderer/modules/webgl/webgl_buffer.h
+--- a/third_party/blink/renderer/modules/webgl/webgl_buffer.h
++++ b/third_party/blink/renderer/modules/webgl/webgl_buffer.h
+@@ -42,7 +42,42 @@
+ 
+   bool HasEverBeenBound() const { return Object() && initial_target_; }
+ 
+-  void SetSize(int64_t size) { size_ = size; }
++  // Jarvis: the last readPixels into this buffer (WebGL 2, PIXEL_PACK_BUFFER),
++  // so that getBufferSubData can noise those pixels as readPixels into an
++  // array noises them. `offset` and `size` are bytes inside the buffer.
++  // Forgotten when the buffer is given new storage.
++  struct JarvisPixelRead {
++    bool valid = false;
++    int64_t offset = 0;
++    int64_t size = 0;
++    size_t row_bytes = 0;
++    int width = 0;
++    int height = 0;
++    bool premultiplied = true;
++  };
++  void JarvisNotePixelRead(int64_t offset,
++                           int64_t size,
++                           size_t row_bytes,
++                           int width,
++                           int height,
++                           bool premultiplied) {
++    jarvis_pixel_read_.valid = size > 0;
++    jarvis_pixel_read_.offset = offset;
++    jarvis_pixel_read_.size = size;
++    jarvis_pixel_read_.row_bytes = row_bytes;
++    jarvis_pixel_read_.width = width;
++    jarvis_pixel_read_.height = height;
++    jarvis_pixel_read_.premultiplied = premultiplied;
++  }
++  void JarvisForgetPixelRead() { jarvis_pixel_read_.valid = false; }
++  const JarvisPixelRead& JarvisLastPixelRead() const {
++    return jarvis_pixel_read_;
++  }
++
++  void SetSize(int64_t size) {
++    size_ = size;
++    JarvisForgetPixelRead();
++  }
+   int64_t GetSize() const { return size_; }
+ 
+  protected:
+@@ -51,6 +86,7 @@
+  private:
+   GLenum initial_target_;
+   int64_t size_;
++  JarvisPixelRead jarvis_pixel_read_;
+ };
+ 
+ }  // namespace blink
+diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+--- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
+@@ -30,6 +30,7 @@
+ #include "base/strings/string_util.h"
+ #include "components/fury/fury_config.h"
+ #include "third_party/blink/renderer/platform/graphics/fury_flat.h"
++#include "third_party/blink/renderer/platform/graphics/jarvis_gpu_noise.h"
+ #include "components/fury/fury_noise.h"
+ 
+ #include <inttypes.h>
+@@ -5740,7 +5741,28 @@
+   if (data && format == GL_RGBA && type == GL_UNSIGNED_BYTE && width > 0 &&
+       height > 0) {
+     uint64_t seed = 0;
+-    if (fury::GetCanvasNoiseSeed(&seed)) {
++    jarvis_gpu::Settings jarvis_settings;
++    if (jarvis_gpu::GetSettings(&jarvis_settings)) {
++      // Jarvis: with noise.webglSeed the read is noised by the rule every
++      // other path of a GPU canvas uses (jarvis_gpu_noise.h), where the PACK_*
++      // parameters put the pixels, and as premultiplied only when it is the
++      // drawing buffer of a premultiplied context.
++      const WebGLImageConversion::PixelStoreParams jarvis_pack =
++          GetPackPixelStoreParams();
++      const jarvis_gpu::PackedRead jarvis_layout = jarvis_gpu::PackedLayout(
++          width, height, jarvis_pack.alignment, jarvis_pack.row_length,
++          jarvis_pack.skip_pixels, jarvis_pack.skip_rows);
++      if (jarvis_layout.size > 0 &&
++          jarvis_layout.skip + jarvis_layout.size <=
++              static_cast<size_t>(buffer_size.ValueOrDie())) {
++        // SAFETY: readPixels validated that the destination holds the skipped
++        // bytes and the pixels after them.
++        jarvis_gpu::NoiseBytes(
++            jarvis_settings, UNSAFE_BUFFERS(data + jarvis_layout.skip),
++            jarvis_layout.size, jarvis_layout.row_bytes, width, height,
++            !framebuffer && CreationAttributes().premultiplied_alpha);
++      }
++    } else if (fury::GetCanvasNoiseSeed(&seed)) {
+       const size_t row_bytes = static_cast<size_t>(width) * 4;
+       // SAFETY: the caller sized this buffer for width * height RGBA pixels,
+       // which ReadPixels has just filled.
+diff --git a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
+--- a/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
++++ b/third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.cc
+@@ -3,6 +3,8 @@
+ // found in the LICENSE file.
+ 
+ #include "third_party/blink/renderer/modules/webgl/webgl2_rendering_context_base.h"
++
++#include "third_party/blink/renderer/platform/graphics/jarvis_gpu_noise.h"
+ 
+ #include <memory>
+ 
+@@ -451,6 +453,28 @@
+   ContextGL()->GetBufferSubDataCHROMIUM(
+       target, static_cast<GLintptr>(src_byte_offset),
+       static_cast<GLsizeiptr>(destination_byte_length), destination_data_ptr);
++
++  // Jarvis: pixels readPixels put into this buffer are noised on their way
++  // out as they are when read into an array, provided this call takes all of
++  // them. See WebGLBuffer::JarvisPixelRead.
++  jarvis_gpu::Settings jarvis_settings;
++  if (source_buffer && destination_data_ptr &&
++      jarvis_gpu::GetSettings(&jarvis_settings)) {
++    const WebGLBuffer::JarvisPixelRead& jarvis_read =
++        source_buffer->JarvisLastPixelRead();
++    if (jarvis_read.valid && jarvis_read.offset >= src_byte_offset &&
++        jarvis_read.offset + jarvis_read.size <=
++            src_byte_offset + destination_byte_length) {
++      // SAFETY: the pixels lie inside the destination_byte_length bytes just
++      // copied to destination_data_ptr.
++      jarvis_gpu::NoiseBytes(
++          jarvis_settings,
++          UNSAFE_BUFFERS(static_cast<uint8_t*>(destination_data_ptr) +
++                         (jarvis_read.offset - src_byte_offset)),
++          static_cast<size_t>(jarvis_read.size), jarvis_read.row_bytes,
++          jarvis_read.width, jarvis_read.height, jarvis_read.premultiplied);
++    }
++  }
+ }
+ 
+ void WebGL2RenderingContextBase::blitFramebuffer(GLint src_x0,
+@@ -921,6 +945,23 @@
+     }
+     ContextGL()->ReadPixels(x, y, width, height, format, type,
+                             reinterpret_cast<void*>(offset));
++  }
++
++  // Jarvis: remember where the pixels went, for getBufferSubData.
++  if (format == GL_RGBA && type == GL_UNSIGNED_BYTE && width > 0 &&
++      height > 0) {
++    const WebGLImageConversion::PixelStoreParams jarvis_pack =
++        GetPackPixelStoreParams();
++    const jarvis_gpu::PackedRead jarvis_layout = jarvis_gpu::PackedLayout(
++        width, height, jarvis_pack.alignment, jarvis_pack.row_length,
++        jarvis_pack.skip_pixels, jarvis_pack.skip_rows);
++    buffer->JarvisNotePixelRead(
++        offset + static_cast<int64_t>(jarvis_layout.skip),
++        static_cast<int64_t>(jarvis_layout.size), jarvis_layout.row_bytes,
++        width, height,
++        !framebuffer && CreationAttributes().premultiplied_alpha);
++  } else {
++    buffer->JarvisForgetPixelRead();
+   }
+ }
+ 
