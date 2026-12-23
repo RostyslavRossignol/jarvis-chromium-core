@@ -90,6 +90,9 @@ jobs:
           }
           $tag = $run.head_branch
           if ($tag -ne $env:CORE_TAG) { throw "the build of tag $tag made the package $env:CORE_TAG" }
-          gh release create $tag "$env:PACKAGE" "$env:PACKAGE.sha256" verify-results.json `
+          $assets = @("$env:PACKAGE", "$env:PACKAGE.sha256", 'verify-results.json')
+          $manifest = $env:PACKAGE -replace '\.zip$', '.json'
+          if (Test-Path $manifest) { $assets += $manifest }
+          gh release create $tag @assets `
             --repo $env:GITHUB_REPOSITORY --title "Chromium core $tag" --prerelease `
             --notes "Built by run $env:RUN; every claim of verify/verify.mjs held on a clean Windows runner (verify run ${{ github.run_id }}). Not code-signed."

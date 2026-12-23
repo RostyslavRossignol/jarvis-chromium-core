@@ -7,12 +7,14 @@
 # found in the LICENSE file.
 """
 Zips the built core by Chromium's own chrome/tools/build/win/FILES.cfg (adapted from ungoogled-chromium-windows
-package.py, BSD-3): no installer, and a SHA256SUMS line next to the zip.
+package.py, BSD-3): no installer, a SHA256SUMS line next to the zip, and jarvis-core.json -- the version, the revision
+and the capabilities the core's Jarvis patches declare -- inside the zip next to chrome.exe and beside it.
 
     python package.py <major>
 """
 
 import hashlib
+import json
 import sys
 from pathlib import Path
 
@@ -47,7 +49,13 @@ def main():
 
     files = filescfg.filescfg_generator(root / 'build' / 'src' / 'chrome' / 'tools' / 'build' / 'win' / 'FILES.cfg',
                                         build_outputs, '64bit', set())
-    filescfg.create_archive(files, tuple(), build_outputs, output, timestamp)
+    # What this core is and can do, for Jarvis's Core: next to chrome.exe as jarvis-core.json, and beside the package.
+    manifest = json.dumps(core.manifest(), indent=2) + '\n'
+    inside = root / 'build' / 'jarvis-core.json'
+    inside.write_text(manifest, encoding=ENCODING)
+    (root / 'build' / (name[:-len('.zip')] + '.json')).write_text(manifest, encoding=ENCODING)
+
+    filescfg.create_archive(files, (inside,), build_outputs, output, timestamp)
 
     digest = hashlib.sha256(output.read_bytes()).hexdigest()
     (root / 'build' / (name + '.sha256')).write_text('{}  {}\n'.format(digest, name), encoding=ENCODING)

@@ -11,6 +11,7 @@ Which core is being built. One branch holds every supported Chrome major under v
     downloads.ini          the Windows toolchain, ungoogled-chromium-windows's for that version
     flags.windows.gn       gn args
     patches/series         the patches in order, and patches/{fury,ungoogled-chromium,jarvis}/ they name
+                           (a Jarvis patch states what it adds in a header line `# Capability: <name>`)
     SOURCES.md             where each part was taken from
 
 build.py, package.py and tools/check_series.py take the major as their first argument.
@@ -48,6 +49,27 @@ class Core:
     @property
     def package_name(self):
         return 'jarvis-chromium-core_{}_windows_x64.zip'.format(self.tag)
+
+    def capabilities(self):
+        """What this core can do beyond the Fury series, for Jarvis's Core to ask before it relies on it: the
+        `# Capability: <name>` lines in the headers of the Jarvis patches its series applies, sorted."""
+        found = set()
+        for line in (self.patches / 'series').read_text(encoding='utf-8').splitlines():
+            line = line.split('#')[0].strip()
+            if not line.startswith('jarvis/'):
+                continue
+            for header in (self.patches / line).read_text(encoding='utf-8').splitlines():
+                if not header.startswith('#'):
+                    break
+                match = re.match(r'#\s*Capability:\s*(\S+)\s*$', header)
+                if match:
+                    found.add(match.group(1))
+        return sorted(found)
+
+    def manifest(self):
+        """jarvis-core.json: packed next to chrome.exe and published beside the package."""
+        return {'chromium': self.version, 'revision': int(self.revision), 'tag': self.tag,
+                'capabilities': self.capabilities()}
 
     def activate(self):
         """ungoogled-chromium/utils (taken unmodified) reads the version from ungoogled-chromium/chromium_version.txt when

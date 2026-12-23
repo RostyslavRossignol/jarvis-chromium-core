@@ -46,7 +46,7 @@ const URL_ = `http://127.0.0.1:${server.address().port}/`;
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-async function launch(config) {
+async function launch(config, { netLog = false } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'jcc-verify-'));
   // Headed, parked off-screen: --headless=new answers some questions differently (HeadlessChrome, webdriver), and the product never
   // runs headless with a person's profile.
@@ -54,6 +54,8 @@ async function launch(config) {
   const args = [`--user-data-dir=${dir}`, '--remote-debugging-port=0', '--no-first-run', '--no-default-browser-check',
     '--disable-blink-features=AutomationControlled', '--window-position=-4000,-4000', '--window-size=1280,800', ...gpuArgs];
   const stdio = ['ignore', 'ignore', 'pipe', 'ignore', 'ignore'];
+  const netLogFile = path.join(os.tmpdir(), `jcc-verify-netlog-${process.pid}-${Date.now()}.json`);
+  if (netLog) args.push(`--log-net-log=${netLogFile}`);
   let file = null;
   if (config) {
     file = path.join(dir, 'config.json');
@@ -102,7 +104,22 @@ async function launch(config) {
     ws.close();
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   };
-  return { evaluate, close };
+  // Goes to a URL in the same tab; the answer is Chromium's own error text ('net::ERR_NAME_NOT_RESOLVED'), or null if it loaded.
+  const navigate = async url => {
+    const result = await send('Page.navigate', { url }, sessionId);
+    await sleep(700);
+    return result.errorText ?? null;
+  };
+  // After close(): the events of the net log whose type starts with one of the prefixes and that mention the text.
+  const netLogEvents = (prefixes, text) => {
+    let raw = fs.readFileSync(netLogFile, 'utf8').trimEnd();
+    fs.rmSync(netLogFile, { force: true });
+    let log;
+    try { log = JSON.parse(raw); } catch { log = JSON.parse(raw.replace(/,\s*$/, '') + ']}'); }  // a log the browser did not finish
+    const types = new Set(Object.entries(log.constants.logEventTypes).filter(([name]) => prefixes.some(p => name.startsWith(p))).map(([, id]) => id));
+    return log.events.filter(event => types.has(event.type) && JSON.stringify(event.params ?? {}).includes(text)).length;
+  };
+  return { evaluate, navigate, netLogEvents, close };
 }
 
 // Everything a page can read that the checks compare, in one pass.
@@ -204,8 +221,42 @@ for (const [key, label] of [['canvasData', 'canvas toDataURL'], ['canvasPixels',
   claim(`${label}: differs from the same persona without noise`, a1[key] !== plain[key], `${a1[key]} / ${plain[key]}`);
 }
 
+// The host mapping rules of the config (patches/jarvis/0002): what Jarvis's Core used to pass as --host-resolver-rules, now the
+// key network.hostResolverRules and no switch. The browser's own resolver must refuse every name before a resolver job exists
+// (so nothing can reach this computer's DNS), 127.0.0.1 must stay reachable, and the command line must not carry the switch.
+// `localhost` is the name Chromium resolves by itself, without any DNS: it loads without the rules and must not with them.
+// A name under .invalid never exists: without the rules the browser asks the system for it (a resolver job in the net log),
+// with them it must not even ask.
+const RULES = 'MAP * ~NOTFOUND , EXCLUDE 127.0.0.1';
+const PROBE_HOST = 'jarvis-verify-probe.invalid';
+const JOBS = ['HOST_RESOLVER_MANAGER_JOB', 'HOST_RESOLVER_SYSTEM_TASK', 'HOST_RESOLVER_DNS_TASK', 'HOST_RESOLVER_MANAGER_ATTEMPT'];
+async function resolverProbe(config) {
+  const browser = await launch(config, { netLog: true });
+  const out = {};
+  try {
+    out.loopback = await browser.navigate(URL_);
+    out.localhost = await browser.navigate(`http://localhost:${server.address().port}/`);
+    out.invalid = await browser.navigate(`http://${PROBE_HOST}/`);
+    await browser.navigate('chrome://version');
+    out.commandLine = await browser.evaluate(`(document.querySelector('#command_line') ?? document.body).innerText`);
+  } finally { await browser.close(); }
+  try { out.jobs = browser.netLogEvents(JOBS, PROBE_HOST); } catch (error) { out.jobs = `net log unreadable: ${error.message}`; }
+  return out;
+}
+const free = await resolverProbe(persona(null));
+const ruled = await resolverProbe({ ...persona(null), network: { hostResolverRules: RULES } });
+console.log('resolver, no rules:', JSON.stringify(free));
+console.log('resolver, rules:   ', JSON.stringify(ruled));
+claim('host rules from the config: 127.0.0.1 still loads', ruled.loopback === null && free.loopback === null, `${ruled.loopback} (without: ${free.loopback})`);
+claim('host rules from the config: a name is refused by the browser itself (localhost)', /ERR_NAME_NOT_RESOLVED/.test(ruled.localhost ?? '') && free.localhost === null,
+  `${ruled.localhost} (without: ${free.localhost})`);
+claim('host rules from the config: no resolver job is ever made for a name', /ERR_NAME_NOT_RESOLVED/.test(ruled.invalid ?? '') && ruled.jobs === 0 && free.jobs > 0,
+  `${ruled.invalid}, ${ruled.jobs} resolver events for ${PROBE_HOST} (without: ${free.invalid}, ${free.jobs})`);
+claim('host rules from the config: the command line carries no --host-resolver-rules', typeof ruled.commandLine === 'string' && ruled.commandLine.includes('--user-data-dir')
+  && !ruled.commandLine.includes('host-resolver-rules'), (ruled.commandLine ?? '').replace(/\s+/g, ' ').slice(0, 200));
+
 server.close();
 const failed = results.filter(r => !r.ok).length;
-fs.writeFileSync('verify-results.json', JSON.stringify({ chrome: CHROME, at: new Date().toISOString(), gpuArgs, base, plain, a1, a2, b, results }, null, 2));
+fs.writeFileSync('verify-results.json', JSON.stringify({ chrome: CHROME, at: new Date().toISOString(), gpuArgs, base, plain, a1, a2, b, free, ruled, results }, null, 2));
 console.log(`\n${results.length - failed} of ${results.length} claims hold`);
 process.exit(failed ? 1 : 0);
