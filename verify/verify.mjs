@@ -44,6 +44,14 @@ const server = http.createServer((req, res) => { res.writeHead(200, { 'content-t
 await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
 const URL_ = `http://127.0.0.1:${server.address().port}/`;
 
+// What this core says it can do: jarvis-core.json beside chrome.exe (package.py), from the `# Capability:` lines of its own
+// patches. A claim about a key the core does not list is not made (an older core has an older series); a package without the
+// file is asked everything.
+const MANIFEST = path.join(path.dirname(CHROME), 'jarvis-core.json');
+const CAPABILITIES = fs.existsSync(MANIFEST) ? new Set(JSON.parse(fs.readFileSync(MANIFEST, 'utf8')).capabilities ?? []) : null;
+const can = key => CAPABILITIES === null || CAPABILITIES.has(key);
+console.log(`capabilities: ${CAPABILITIES === null ? 'no jarvis-core.json, every claim is made' : [...CAPABILITIES].join(', ') || 'none'}`);
+
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 
 async function launch(config, { netLog = false } = {}) {
@@ -247,16 +255,20 @@ async function resolverProbe(config) {
   return out;
 }
 const free = await resolverProbe(persona(null));
-const ruled = await resolverProbe({ ...persona(null), network: { hostResolverRules: RULES } });
-console.log('resolver, no rules:', JSON.stringify(free));
-console.log('resolver, rules:   ', JSON.stringify(ruled));
-claim('host rules from the config: 127.0.0.1 still loads', ruled.loopback === null && free.loopback === null, `${ruled.loopback} (without: ${free.loopback})`);
-claim('host rules from the config: a name is refused by the browser itself (localhost)', /ERR_NAME_NOT_RESOLVED/.test(ruled.localhost ?? '') && free.localhost === null,
-  `${ruled.localhost} (without: ${free.localhost})`);
-claim('host rules from the config: no resolver job is ever made for a name', /ERR_NAME_NOT_RESOLVED/.test(ruled.invalid ?? '') && ruled.jobs === 0 && free.jobs > 0,
-  `${ruled.invalid}, ${ruled.jobs} resolver events for ${PROBE_HOST} (without: ${free.invalid}, ${free.jobs})`);
-claim('host rules from the config: the command line carries no --host-resolver-rules', typeof ruled.commandLine === 'string' && ruled.commandLine.includes('--user-data-dir')
-  && !ruled.commandLine.includes('host-resolver-rules'), (ruled.commandLine ?? '').replace(/\s+/g, ' ').slice(0, 200));
+const ruled = can('network.hostResolverRules') ? await resolverProbe({ ...persona(null), network: { hostResolverRules: RULES } }) : null;
+if (ruled === null) {
+  skip('host rules from the config (network.hostResolverRules)', 'this core does not list the capability');
+} else {
+  console.log('resolver, no rules:', JSON.stringify(free));
+  console.log('resolver, rules:   ', JSON.stringify(ruled));
+  claim('host rules from the config: 127.0.0.1 still loads', ruled.loopback === null && free.loopback === null, `${ruled.loopback} (without: ${free.loopback})`);
+  claim('host rules from the config: a name is refused by the browser itself (localhost)', /ERR_NAME_NOT_RESOLVED/.test(ruled.localhost ?? '') && free.localhost === null,
+    `${ruled.localhost} (without: ${free.localhost})`);
+  claim('host rules from the config: no resolver job is ever made for a name', /ERR_NAME_NOT_RESOLVED/.test(ruled.invalid ?? '') && ruled.jobs === 0 && free.jobs > 0,
+    `${ruled.invalid}, ${ruled.jobs} resolver events for ${PROBE_HOST} (without: ${free.invalid}, ${free.jobs})`);
+  claim('host rules from the config: the command line carries no --host-resolver-rules', typeof ruled.commandLine === 'string' && ruled.commandLine.includes('--user-data-dir')
+    && !ruled.commandLine.includes('host-resolver-rules'), (ruled.commandLine ?? '').replace(/\s+/g, ' ').slice(0, 200));
+}
 
 // The picture a WebGL canvas gives back (patches/jarvis/0003). The scene is opaque everywhere -- a disc with a soft edge drawn by
 // the shader on a cleared background, no multisampling -- which is what Fury's own rule leaves exactly as the GPU drew it. With
@@ -329,6 +341,7 @@ if (!glNone.pixels) {
 } else {
   const glPlain = await glProbe(persona(null));
   const glFury = await glProbe(persona(1111));
+  if (!can('noise.webglSeed')) skip(GL_CLAIMS, 'this core does not list the capability; the claims without the key are still made');
   const glA1 = await glProbe(withGl(persona(1111), 7001));
   const glA2 = await glProbe(withGl(persona(1111), 7001));
   const glB = await glProbe(withGl(persona(1111), 7002));
@@ -342,6 +355,7 @@ if (!glNone.pixels) {
   claim('WebGL image: a persona without noise reads what the core draws with no config', glPlain.pixels === glNone.pixels && glPlain.encoderDiffers === 0,
     `${short(glPlain.pixels)} / ${short(glNone.pixels)}, readPixels against toDataURL: ${glPlain.encoderDiffers} pixels`);
   claim('WebGL image: without noise.webglSeed nothing changes (Fury leaves an opaque scene as drawn)', glFury.pixels === glPlain.pixels, `${short(glFury.pixels)} / ${short(glPlain.pixels)}`);
+  if (can('noise.webglSeed')) {
   claim('WebGL image: with noise.webglSeed the edge moves, one level at most and no alpha', moved.moved > 0 && moved.largest === 1 && moved.alpha === 0,
     `${moved.moved} of ${GL_SIZE * GL_SIZE} pixels, largest step ${moved.largest}, alpha moved in ${moved.alpha}`);
   claim('WebGL image: same seed after a restart gives the same picture', glA1.pixels === glA2.pixels && glA1.again === 0, `${short(glA1.pixels)} / ${short(glA2.pixels)}, read twice: ${glA1.again} pixels`);
@@ -351,6 +365,7 @@ if (!glNone.pixels) {
   if (glA1.packDiffers === null) skip('WebGL image: a pixel pack buffer reads what readPixels reads', 'no WebGL 2 on this runner');
   else claim('WebGL image: a pixel pack buffer (WebGL 2) reads what readPixels reads, noised', glA1.packDiffers === 0 && glA1.pixels2 !== glPlain.pixels2,
     `${glA1.packDiffers} pixels differ; noised ${short(glA1.pixels2)} / drawn ${short(glPlain.pixels2)}`);
+  }
 }
 
 // One taskbar button a profile (patches/jarvis/0004): the windows of a browser given window.appId carry an AppUserModelID that
@@ -419,7 +434,9 @@ if (process.platform !== 'win32') {
   skip(APP_ID_CLAIMS, 'the AppUserModelID is a Windows property');
 } else {
   const stock = await appIdProbe(persona(null));
-  if (stock.ids.length === 0) {
+  if (!can('window.appId')) {
+    skip(APP_ID_CLAIMS, 'this core does not list the capability');
+  } else if (stock.ids.length === 0) {
     skip(APP_ID_CLAIMS, `no window's AppUserModelID could be read here (${stock.windows} windows seen; ${stock.error || 'no error'}) — check by hand: two open profiles are two taskbar buttons`);
   } else {
     const first = await appIdProbe({ ...persona(null), window: { profileName: 'Verify one', appId: 'jarvis-verify-0001' } });
