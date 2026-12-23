@@ -52,8 +52,7 @@ fury/0904-windows-profile-name.patch
 fury/0905-profile-badge.patch
 #
 # 2. Build fixes for Windows from ungoogled-chromium-windows 158.0.8127.88-1.1 (BSD-3) -- the ones that change how the
-#    tree builds with its toolchain, not how the browser behaves. Left out: disable-encryption, disable-machine-id,
-#    building-without-safebrowsing, compile-mini-installer, disable-download-warning-prompt.
+#    tree builds with its toolchain, not how the browser behaves. Left out: disable-encryption, disable-machine-id, compile-mini-installer, disable-download-warning-prompt, fix-building-without-safebrowsing.
 ungoogled-chromium/windows/windows-disable-reorder-fix-linking.patch
 ungoogled-chromium/windows/windows-disable-win-build-output.patch
 ungoogled-chromium/windows/windows-disable-rcpy.patch
