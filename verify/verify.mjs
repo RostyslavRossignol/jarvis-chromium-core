@@ -10,7 +10,7 @@
 //
 // Without the version the core's own answer is taken (no config), and the claim is only that a persona does not change it.
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -119,7 +119,7 @@ async function launch(config, { netLog = false } = {}) {
     const types = new Set(Object.entries(log.constants.logEventTypes).filter(([name]) => prefixes.some(p => name.startsWith(p))).map(([, id]) => id));
     return log.events.filter(event => types.has(event.type) && JSON.stringify(event.params ?? {}).includes(text)).length;
   };
-  return { evaluate, navigate, netLogEvents, close };
+  return { evaluate, navigate, netLogEvents, close, pid: child.pid };
 }
 
 // Everything a page can read that the checks compare, in one pass.
@@ -176,6 +176,9 @@ const persona = seed => ({
 });
 
 const results = [];
+const skipped = [];
+// A claim this runner cannot judge: said, kept in the results, and neither counted as holding nor as failed.
+const skip = (name, why) => { skipped.push({ name, why }); console.log(`skip  ${name}  — NOT CHECKED: ${why}`); };
 const claim = (name, ok, detail) => { results.push({ name, ok: Boolean(ok), detail }); console.log(`${ok ? 'ok  ' : 'FAIL'}  ${name}  — ${detail}`); };
 
 // A hosted runner has no GPU, and the core is built without SwiftShader: WebGL is simply absent there (run 46434953408: null
@@ -255,8 +258,183 @@ claim('host rules from the config: no resolver job is ever made for a name', /ER
 claim('host rules from the config: the command line carries no --host-resolver-rules', typeof ruled.commandLine === 'string' && ruled.commandLine.includes('--user-data-dir')
   && !ruled.commandLine.includes('host-resolver-rules'), (ruled.commandLine ?? '').replace(/\s+/g, ' ').slice(0, 200));
 
+// The picture a WebGL canvas gives back (patches/jarvis/0003). The scene is opaque everywhere -- a disc with a soft edge drawn by
+// the shader on a cleared background, no multisampling -- which is what Fury's own rule leaves exactly as the GPU drew it. With
+// noise.webglSeed its edge must move by one level at most, alike on every way out of the canvas, the same after a restart and
+// otherwise with another seed; without the key nothing may differ from the Fury series' behaviour.
+const GL_SIZE = 128;
+const GL_PROBE = `(async () => {
+  const N = ${GL_SIZE};
+  const b64 = bytes => { let s = ''; for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000)); return btoa(s); };
+  const differing = (a, b) => { let n = 0; for (let i = 0; i < a.length; i += 4) if (a[i] !== b[i] || a[i + 1] !== b[i + 1] || a[i + 2] !== b[i + 2] || a[i + 3] !== b[i + 3]) n++; return n; };
+  const scene = type => {
+    const canvas = document.createElement('canvas'); canvas.width = N; canvas.height = N;
+    const gl = canvas.getContext(type, { antialias: false, preserveDrawingBuffer: true });
+    if (!gl) return null;
+    const shader = (kind, source) => { const s = gl.createShader(kind); gl.shaderSource(s, source); gl.compileShader(s); return s; };
+    const program = gl.createProgram();
+    gl.attachShader(program, shader(gl.VERTEX_SHADER, 'attribute vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }'));
+    gl.attachShader(program, shader(gl.FRAGMENT_SHADER, 'precision mediump float; void main() { float d = distance(gl_FragCoord.xy, vec2(61.3, 66.7));' +
+      ' float t = smoothstep(36.0, 41.0, d); gl_FragColor = vec4(mix(vec3(0.95, 0.80, 0.10), vec3(0.10, 0.20, 0.90), t), 1.0); }'));
+    gl.linkProgram(program); gl.useProgram(program);
+    gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    const at = gl.getAttribLocation(program, 'a'); gl.enableVertexAttribArray(at); gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+    gl.clearColor(0.10, 0.20, 0.90, 1.0); gl.clear(gl.COLOR_BUFFER_BIT); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+    return { canvas, gl };
+  };
+  const read = gl => { const out = new Uint8Array(N * N * 4); gl.readPixels(0, 0, N, N, gl.RGBA, gl.UNSIGNED_BYTE, out); return out; };
+  const one = scene('webgl');
+  if (!one) return { pixels: null };
+  const pixels = read(one.gl);
+  // The same canvas through its encoder, decoded again: rows come top first there and bottom first from readPixels.
+  const bitmap = await createImageBitmap(await (await fetch(one.canvas.toDataURL())).blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+  const flat = document.createElement('canvas'); flat.width = N; flat.height = N;
+  const g = flat.getContext('2d', { willReadFrequently: true }); g.drawImage(bitmap, 0, 0);
+  const encoded = g.getImageData(0, 0, N, N).data;
+  const upright = new Uint8Array(N * N * 4);
+  for (let y = 0; y < N; y++) upright.set(pixels.subarray((N - 1 - y) * N * 4, (N - y) * N * 4), y * N * 4);
+  const out = { pixels: b64(pixels), encoderDiffers: differing(upright, encoded), again: differing(pixels, read(one.gl)), packDiffers: null };
+  const two = scene('webgl2');
+  if (two) {
+    const gl = two.gl; const direct = read(gl);
+    const pack = gl.createBuffer(); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, pack); gl.bufferData(gl.PIXEL_PACK_BUFFER, N * N * 4, gl.STREAM_READ);
+    gl.readPixels(0, 0, N, N, gl.RGBA, gl.UNSIGNED_BYTE, 0);
+    const packed = new Uint8Array(N * N * 4); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, packed); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
+    out.packDiffers = differing(direct, packed); out.pixels2 = b64(direct);
+  }
+  return out;
+})()`;
+async function glProbe(config) {
+  const browser = await launch(config);
+  try { return await browser.evaluate(GL_PROBE); } finally { await browser.close(); }
+}
+// How two readbacks differ: pixels moved, the largest step of a colour channel, and whether any alpha moved.
+const glCompare = (x, y) => {
+  const p = Buffer.from(x, 'base64'), q = Buffer.from(y, 'base64');
+  let moved = 0, largest = 0, alpha = 0;
+  for (let i = 0; i < p.length; i += 4) {
+    const step = Math.max(Math.abs(p[i] - q[i]), Math.abs(p[i + 1] - q[i + 1]), Math.abs(p[i + 2] - q[i + 2]));
+    if (step || p[i + 3] !== q[i + 3]) moved++;
+    largest = Math.max(largest, step);
+    if (p[i + 3] !== q[i + 3]) alpha++;
+  }
+  return { moved, largest, alpha };
+};
+const withGl = (config, seed) => ({ ...config, noise: { ...(config.noise ?? {}), webglSeed: seed } });
+const GL_CLAIMS = 'WebGL image (noise.webglSeed)';
+const glNone = await glProbe(null);
+if (!glNone.pixels) {
+  skip(GL_CLAIMS, 'no WebGL on this runner with any flags tried');
+} else {
+  const glPlain = await glProbe(persona(null));
+  const glFury = await glProbe(persona(1111));
+  const glA1 = await glProbe(withGl(persona(1111), 7001));
+  const glA2 = await glProbe(withGl(persona(1111), 7001));
+  const glB = await glProbe(withGl(persona(1111), 7002));
+  const glOnly = await glProbe(withGl(persona(null), 7001));
+  const short = x => crypto.createHash('sha256').update(x ?? '').digest('hex').slice(0, 12);
+  const moved = glCompare(glA1.pixels, glPlain.pixels);
+  const between = glCompare(glA1.pixels, glB.pixels);
+  console.log('WebGL image:', JSON.stringify({ none: short(glNone.pixels), plain: short(glPlain.pixels), fury: short(glFury.pixels), a1: short(glA1.pixels),
+    a2: short(glA2.pixels), b: short(glB.pixels), only: short(glOnly.pixels), moved, between, encoder: [glPlain.encoderDiffers, glOnly.encoderDiffers],
+    pack: [glPlain.packDiffers, glA1.packDiffers] }));
+  claim('WebGL image: a persona without noise reads what the core draws with no config', glPlain.pixels === glNone.pixels && glPlain.encoderDiffers === 0,
+    `${short(glPlain.pixels)} / ${short(glNone.pixels)}, readPixels against toDataURL: ${glPlain.encoderDiffers} pixels`);
+  claim('WebGL image: without noise.webglSeed nothing changes (Fury leaves an opaque scene as drawn)', glFury.pixels === glPlain.pixels, `${short(glFury.pixels)} / ${short(glPlain.pixels)}`);
+  claim('WebGL image: with noise.webglSeed the edge moves, one level at most and no alpha', moved.moved > 0 && moved.largest === 1 && moved.alpha === 0,
+    `${moved.moved} of ${GL_SIZE * GL_SIZE} pixels, largest step ${moved.largest}, alpha moved in ${moved.alpha}`);
+  claim('WebGL image: same seed after a restart gives the same picture', glA1.pixels === glA2.pixels && glA1.again === 0, `${short(glA1.pixels)} / ${short(glA2.pixels)}, read twice: ${glA1.again} pixels`);
+  claim('WebGL image: another seed gives another picture', between.moved > 0, `${between.moved} pixels differ`);
+  claim('WebGL image: the seed is noise.webglSeed alone (not the canvas seed)', glOnly.pixels === glA1.pixels, `${short(glOnly.pixels)} / ${short(glA1.pixels)}`);
+  claim('WebGL image: readPixels and toDataURL give one picture', glOnly.encoderDiffers === 0, `${glOnly.encoderDiffers} pixels differ`);
+  if (glA1.packDiffers === null) skip('WebGL image: a pixel pack buffer reads what readPixels reads', 'no WebGL 2 on this runner');
+  else claim('WebGL image: a pixel pack buffer (WebGL 2) reads what readPixels reads, noised', glA1.packDiffers === 0 && glA1.pixels2 !== glPlain.pixels2,
+    `${glA1.packDiffers} pixels differ; noised ${short(glA1.pixels2)} / drawn ${short(glPlain.pixels2)}`);
+}
+
+// One taskbar button a profile (patches/jarvis/0004): the windows of a browser given window.appId carry an AppUserModelID that
+// ends with it, so Windows does not stack two profiles in one button. Read from the window's own property store, the way the
+// taskbar reads it.
+const APP_ID_SCRIPT = String.raw`
+param([uint32]$ProcessId)
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public static class JccAppId {
+  [StructLayout(LayoutKind.Sequential, Pack = 4)] public struct PROPERTYKEY { public Guid fmtid; public uint pid; }
+  [StructLayout(LayoutKind.Explicit)] public struct PROPVARIANT { [FieldOffset(0)] public ushort vt; [FieldOffset(8)] public IntPtr pointer; [FieldOffset(16)] public IntPtr more; }
+  [ComImport, Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+  public interface IPropertyStore {
+    void GetCount(out uint count);
+    void GetAt(uint index, out PROPERTYKEY key);
+    void GetValue(ref PROPERTYKEY key, out PROPVARIANT value);
+    void SetValue(ref PROPERTYKEY key, ref PROPVARIANT value);
+    void Commit();
+  }
+  [DllImport("shell32.dll")] static extern int SHGetPropertyStoreForWindow(IntPtr hwnd, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
+  [DllImport("ole32.dll")] static extern int PropVariantClear(ref PROPVARIANT value);
+  delegate bool EnumProc(IntPtr hwnd, IntPtr lparam);
+  [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc callback, IntPtr lparam);
+  [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint processId);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd, StringBuilder name, int count);
+  [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
+  public static List<string> Read(uint processId) {
+    var found = new List<string>();
+    EnumWindows((hwnd, lparam) => {
+      uint owner; GetWindowThreadProcessId(hwnd, out owner);
+      if (owner != processId || !IsWindowVisible(hwnd)) return true;
+      var name = new StringBuilder(256); GetClassName(hwnd, name, 256);
+      if (name.ToString() != "Chrome_WidgetWin_1") return true;
+      Guid iid = new Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99"); IPropertyStore store;
+      if (SHGetPropertyStoreForWindow(hwnd, ref iid, out store) != 0 || store == null) { found.Add("window"); return true; }
+      var key = new PROPERTYKEY { fmtid = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), pid = 5 };  // PKEY_AppUserModel_ID
+      PROPVARIANT value;
+      try { store.GetValue(ref key, out value); } catch (Exception) { found.Add("window"); return true; }
+      found.Add(value.vt == 31 ? "id " + Marshal.PtrToStringUni(value.pointer) : "window");  // VT_LPWSTR
+      PropVariantClear(ref value); Marshal.ReleaseComObject(store);
+      return true;
+    }, IntPtr.Zero);
+    return found;
+  }
+}
+'@
+[JccAppId]::Read($ProcessId) | ForEach-Object { Write-Output $_ }
+`;
+async function appIdProbe(config) {
+  const browser = await launch(config);
+  try {
+    const script = path.join(os.tmpdir(), `jcc-verify-appid-${process.pid}.ps1`);
+    fs.writeFileSync(script, APP_ID_SCRIPT);
+    const run = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, String(browser.pid)], { encoding: 'utf8', timeout: 120000 });
+    fs.rmSync(script, { force: true });
+    const lines = (run.stdout ?? '').split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+    return { windows: lines.length, ids: [...new Set(lines.filter(line => line.startsWith('id ')).map(line => line.slice(3)))], error: (run.stderr ?? '').trim().slice(0, 300) };
+  } finally { await browser.close(); }
+}
+const APP_ID_CLAIMS = 'window.appId: one taskbar button a profile';
+if (process.platform !== 'win32') {
+  skip(APP_ID_CLAIMS, 'the AppUserModelID is a Windows property');
+} else {
+  const stock = await appIdProbe(persona(null));
+  if (stock.ids.length === 0) {
+    skip(APP_ID_CLAIMS, `no window's AppUserModelID could be read here (${stock.windows} windows seen; ${stock.error || 'no error'}) — check by hand: two open profiles are two taskbar buttons`);
+  } else {
+    const first = await appIdProbe({ ...persona(null), window: { profileName: 'Verify one', appId: 'jarvis-verify-0001' } });
+    const second = await appIdProbe({ ...persona(null), window: { profileName: 'Verify two', appId: 'jarvis-verify-0002' } });
+    console.log('app ids:', JSON.stringify({ stock, first, second }));
+    claim('window.appId: every window of the browser carries an AppUserModelID ending with it (letters and digits)',
+      first.ids.length === 1 && first.ids[0].endsWith('.jarvisverify0001') && first.ids[0].length <= 128, `${first.ids.join(' | ')}`);
+    claim('window.appId: two profiles have two AppUserModelIDs (two taskbar buttons)', second.ids.length === 1 && second.ids[0].endsWith('.jarvisverify0002') && second.ids[0] !== first.ids[0],
+      `${first.ids.join(' | ')} / ${second.ids.join(' | ')}`);
+    claim('window.appId: without the key the AppUserModelID is Chromium\'s own', stock.ids.every(id => !id.includes('jarvisverify')), `${stock.ids.join(' | ')}`);
+  }
+}
+
 server.close();
 const failed = results.filter(r => !r.ok).length;
-fs.writeFileSync('verify-results.json', JSON.stringify({ chrome: CHROME, at: new Date().toISOString(), gpuArgs, base, plain, a1, a2, b, free, ruled, results }, null, 2));
-console.log(`\n${results.length - failed} of ${results.length} claims hold`);
+fs.writeFileSync('verify-results.json', JSON.stringify({ chrome: CHROME, at: new Date().toISOString(), gpuArgs, base, plain, a1, a2, b, free, ruled, results, skipped }, null, 2));
+console.log(`\n${results.length - failed} of ${results.length} claims hold${skipped.length ? `, ${skipped.length} not checked` : ''}`);
 process.exit(failed ? 1 : 0);

@@ -82,3 +82,4 @@ ungoogled-chromium/windows/windows-fix-typescript-lib-dom.patch
 jarvis/0001-win-fp-crt-fd.patch
 jarvis/0002-host-resolver-rules-from-config.patch
 jarvis/0003-webgl-image-noise.patch
+jarvis/0004-window-app-id.patch
