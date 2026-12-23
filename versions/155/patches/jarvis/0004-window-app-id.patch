@@ -117,7 +117,7 @@ diff --git a/chrome/browser/shell_integration_win.h b/chrome/browser/shell_integ
 diff --git a/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc b/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc
 --- a/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc
 +++ b/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc
-@@ -71,6 +71,12 @@
+@@ -73,6 +73,12 @@
                  profile->GetPath())
            : shell_integration::win::GetAppUserModelIdForBrowser(
                  profile->GetPath());

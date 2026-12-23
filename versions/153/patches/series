@@ -1,7 +1,7 @@
 # Applied in this order by build.py (ungoogled-chromium's utils/patches.py), on Google's lite tarball of
 # versions/153/chromium_version.txt.
 #
-# 1. The Fury fingerprint series (BSD-3, furyteamtop/fury-antidetect-browser core/patches @ b316d42), its own order.
+# 1. The Fury fingerprint series (BSD-3, furyteamtop/fury-antidetect-browser core/patches @ a98ff87), its own order.
 fury/0001-fp-config-plumbing.patch
 fury/0010-navigator-basic.patch
 fury/0011-navigator-ua-data.patch
@@ -29,6 +29,7 @@ fury/0302-devtools-lock.patch
 fury/0303-data-export-lock.patch
 fury/0900-branding.patch
 fury/0901-disable-google-services.patch
+fury/0902-no-api-keys-infobar.patch
 #
 # 2. Build fixes for Windows from ungoogled-chromium-windows 153.0.8010.52-1.1 (BSD-3) -- the ones that change how the
 #    tree builds with its toolchain, not how the browser behaves. Left out: disable-encryption, disable-machine-id, compile-mini-installer, disable-download-warning-prompt, fix-building-without-safebrowsing.
