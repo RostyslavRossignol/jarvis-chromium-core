@@ -83,7 +83,14 @@ async function launch(config, { netLog = false } = {}) {
     if (exited !== null) throw new Error(`the core exited (${exited}) before CDP: ${stderr.slice(-800)}`);
     await sleep(200);
   }
-  const [port, wsPath] = fs.readFileSync(portFile, 'utf8').split('\n');
+  // The file exists before the browser has finished writing it: busy or half written, it is read again.
+  let port, wsPath;
+  for (let i = 0; ; i++) {
+    try { [port, wsPath] = fs.readFileSync(portFile, 'utf8').split('\n'); } catch (error) { if (i >= 50) throw error; }
+    if (port && wsPath) break;
+    if (i >= 50) throw new Error('DevToolsActivePort stayed empty');
+    await sleep(200);
+  }
   const ws = new WebSocket(`ws://127.0.0.1:${port}${wsPath}`);
   await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = reject; });
   let next = 0;
@@ -105,6 +112,11 @@ async function launch(config, { netLog = false } = {}) {
     if (result.exceptionDetails) throw new Error(result.exceptionDetails.exception?.description ?? result.exceptionDetails.text);
     return result.result.value;
   };
+  // The page itself, not the blank one before it: crypto.subtle and userAgentData are only in a secure context.
+  for (let i = 0; !(await evaluate(`isSecureContext && document.readyState === 'complete' && Boolean(document.getElementById('t'))`).catch(() => false)); i++) {
+    if (i >= 100) throw new Error('the local page did not load');
+    await sleep(200);
+  }
   const close = async () => {
     try { await send('Browser.close'); } catch { /* gone */ }
     for (let i = 0; i < 50 && exited === null; i++) await sleep(100);
