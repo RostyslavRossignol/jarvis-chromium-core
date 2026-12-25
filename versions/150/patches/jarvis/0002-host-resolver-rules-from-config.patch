@@ -1,0 +1,156 @@
+# Origin:  Jarvis Browser (this repository). License: BSD-3-Clause, see LICENSE.
+# Applies after the Fury series (patches/fury), on top of its 0001-fp-config-plumbing.
+# Capability: network.hostResolverRules
+#
+# Jarvis keeps a proxied profile's names away from this computer's DNS (Proxy Fail-Closed): no name is resolved locally, the
+# proxy resolves them. Until now its agent did that with `--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1`, and
+# Chromium answers that switch with the bar «You are using an unsupported command-line flag ... Stability and security will
+# suffer» in every window: on a command line the switch can be planted by anything that starts the browser, so Chromium warns.
+#
+# The rules now come the way the rest of the profile does: the key `network.hostResolverRules` of the fingerprint config (a
+# string, the switch's own syntax), read over the inherited descriptor, never in the browser's argv. They are applied where
+# Chromium applies the switch, and in one place more:
+#   * NetworkContext::MakeURLRequestContext() gives them to URLRequestContextBuilder::set_host_mapping_rules(), as it does
+#     with the switch: every NetworkContext's resolver is wrapped in net::MappedHostResolver, above the cache, the system
+#     resolver, the built-in (async) resolver and DNS-over-HTTPS alike -- a mapped name never becomes a resolver job;
+#   * NetworkContext::CreateHostResolver() with DnsConfigOverrides (the DNS probe of the error page, the secure-DNS probe
+#     of the settings) builds a standalone resolver that Chromium gives no rules at all, switch or not. With the key it gets
+#     the same rules, so those probes do not reach the local DNS either. (With only the switch it stays as Chromium has it.)
+#   * the network service is its own process. It maps the config like every child (0001), and as a second, independent
+#     carrier the browser appends the rules as --host-resolver-rules to the utility processes it launches -- the child's
+#     command line, which Chromium neither warns about nor shows on chrome://version. Either one alone is enough.
+# The key wins over the switch when both are given. Without a config, or without the key, nothing changes: the switch is
+# honoured exactly as before, and older agents still pass it -- for them it stays out of the bad-flags list (the first
+# version of this patch did only that); --host-rules and every other flag still warn.
+diff --git a/chrome/browser/ui/startup/bad_flags_prompt.cc b/chrome/browser/ui/startup/bad_flags_prompt.cc
+index 0deb93f..bce16c9 100644
+--- a/chrome/browser/ui/startup/bad_flags_prompt.cc
++++ b/chrome/browser/ui/startup/bad_flags_prompt.cc
+@@ -76,7 +76,6 @@ namespace {
+ // and security will suffer".
+ const char* const kBadFlags[] = {
+     // These flags allow redirecting user traffic.
+-    network::switches::kHostResolverRules,
+     network::switches::kHostRules,
+ 
+     // These flags, which can expose network data, are considered potentially
+diff --git a/components/fury/jarvis_host_rules.h b/components/fury/jarvis_host_rules.h
+new file mode 100644
+index 0000000..458869e
+--- /dev/null
++++ b/components/fury/jarvis_host_rules.h
+@@ -0,0 +1,35 @@
++// Copyright 2026 The Jarvis Browser Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#ifndef COMPONENTS_FURY_JARVIS_HOST_RULES_H_
++#define COMPONENTS_FURY_JARVIS_HOST_RULES_H_
++
++#include <optional>
++#include <string>
++
++#include "components/fury/fury_config.h"
++
++namespace jarvis {
++
++// The host mapping rules of this launch from the fingerprint config: the key
++// "network.hostResolverRules", in the syntax of --host-resolver-rules (for
++// example "MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"). Empty when the browser runs
++// without a config or the config has no such key; the caller then does what
++// stock Chromium does.
++//
++// Readable in the browser process and in every child: the config is mapped
++// into each of them before anything else runs (see fury_config.h).
++inline std::string HostResolverRulesFromConfig() {
++  const fury::FuryConfig* config = fury::FuryConfig::Get();
++  if (!config) {
++    return std::string();
++  }
++  std::optional<std::string> rules =
++      config->GetString("network.hostResolverRules");
++  return rules.has_value() ? *rules : std::string();
++}
++
++}  // namespace jarvis
++
++#endif  // COMPONENTS_FURY_JARVIS_HOST_RULES_H_
+diff --git a/content/browser/service_host/utility_process_host.cc b/content/browser/service_host/utility_process_host.cc
+index dc561ad..81a8fc0 100644
+--- a/content/browser/service_host/utility_process_host.cc
++++ b/content/browser/service_host/utility_process_host.cc
+@@ -20,6 +20,7 @@
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/threading/thread.h"
+ #include "build/build_config.h"
++#include "components/fury/jarvis_host_rules.h"
+ #include "components/network_session_configurator/common/network_switches.h"
+ #include "components/services/storage/public/mojom/storage_service.mojom.h"
+ #include "components/vrp_flags/buildflags.h"
+@@ -470,6 +471,16 @@ bool UtilityProcessHost::StartProcess() {
+ #endif
+   };
+   cmd_line->CopySwitchesFrom(browser_command_line, kSwitchNames);
++  // Jarvis: the host mapping rules of the fingerprint config reach the network
++  // service on its own command line as well as in the config it maps, so they
++  // hold even if one of the two carriers fails. Appended after the copy: the
++  // config's rules win over a switch the browser itself was given.
++  if (const std::string jarvis_host_rules =
++          jarvis::HostResolverRulesFromConfig();
++      !jarvis_host_rules.empty()) {
++    cmd_line->AppendSwitchASCII(network::switches::kHostResolverRules,
++                                jarvis_host_rules);
++  }
+ #if BUILDFLAG(IS_WIN)
+   if (options_.sandbox_type_ ==
+       sandbox::mojom::Sandbox::kWebNNModelCompilation) {
+diff --git a/services/network/BUILD.gn b/services/network/BUILD.gn
+index bb7425b..25a8d5c 100644
+--- a/services/network/BUILD.gn
++++ b/services/network/BUILD.gn
+@@ -352,6 +352,7 @@ component("network_service") {
+     "//components/cookie_config",
+     "//components/domain_reliability",
+     "//components/enterprise/buildflags",
++    "//components/fury",
+     "//components/network_session_configurator/browser",
+     "//components/network_session_configurator/common",
+     "//components/os_crypt/async/common",
+diff --git a/services/network/network_context.cc b/services/network/network_context.cc
+index 45c0a1a..c1c88f0 100644
+--- a/services/network/network_context.cc
++++ b/services/network/network_context.cc
+@@ -49,6 +49,7 @@
+ #include "components/cookie_config/cookie_store_util.h"
+ #include "components/domain_reliability/monitor.h"
+ #include "components/enterprise/buildflags/buildflags.h"
++#include "components/fury/jarvis_host_rules.h"
+ #include "components/network_session_configurator/browser/network_session_configurator.h"
+ #include "components/network_session_configurator/common/network_switches.h"
+ #include "components/os_crypt/async/common/encryptor.h"
+@@ -2151,8 +2152,9 @@ void NetworkContext::CreateHostResolver(
+     private_internal_resolver =
+         network_service_->host_resolver_factory()->CreateStandaloneResolver(
+             url_request_context_->net_log(), std::move(options),
+-            /* host_mapping_rules */ "", /* enable_caching */ false,
+-            /* enable_stale */ false);
++            // Jarvis: the profile's rules hold for this resolver too.
++            /* host_mapping_rules */ jarvis::HostResolverRulesFromConfig(),
++            /* enable_caching */ false, /* enable_stale */ false);
+     private_internal_resolver->SetRequestContext(url_request_context_);
+     internal_resolver = private_internal_resolver.get();
+   }
+@@ -3098,7 +3100,12 @@ URLRequestContextOwner NetworkContext::MakeURLRequestContext(
+             std::move(network_layer));
+       }));
+ 
+-  if (command_line->HasSwitch(switches::kHostResolverRules)) {
++  // Jarvis: the rules of the fingerprint config come first; without them the
++  // switch is honoured as before.
++  const std::string jarvis_host_rules = jarvis::HostResolverRulesFromConfig();
++  if (!jarvis_host_rules.empty()) {
++    builder.set_host_mapping_rules(jarvis_host_rules);
++  } else if (command_line->HasSwitch(switches::kHostResolverRules)) {
+     builder.set_host_mapping_rules(
+         command_line->GetSwitchValueASCII(switches::kHostResolverRules));
+   } else if (command_line->HasSwitch(switches::kHostRules)) {

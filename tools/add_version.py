@@ -160,7 +160,9 @@ def main():
     # and ungoogled-chromium's own, where the version needs them.
     ugc_taken = []
     for path, before in _UGC_TAKEN_BEFORE.items():
-        if int(major) < before:
+        there = subprocess.run(['git', '-C', str(ugc), 'cat-file', '-e', '{}:patches/{}'.format(ugc_commit, path)],
+                               stderr=subprocess.DEVNULL, check=False).returncode == 0
+        if int(major) < before and there:
             name = 'ungoogled-chromium/core/' + path.rsplit('/', 1)[-1]
             _write(patches / name, _git(ugc, 'show', '{}:patches/{}'.format(ugc_commit, path), text=False))
             ugc_taken.append(name)

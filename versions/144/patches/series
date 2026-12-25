@@ -1,0 +1,60 @@
+# Applied in this order by build.py (ungoogled-chromium's utils/patches.py), on Google's lite tarball of
+# versions/144/chromium_version.txt.
+#
+# 1. The Fury fingerprint series (BSD-3, furyteamtop/fury-antidetect-browser core/patches @ a98ff87), its own order.
+fury/0001-fp-config-plumbing.patch
+fury/0010-navigator-basic.patch
+fury/0011-navigator-ua-data.patch
+fury/0012-navigator-hardware.patch
+fury/0020-screen-window.patch
+fury/0021-scrollbar-width.patch
+fury/0030-canvas-noise.patch
+fury/0031-webgl-params.patch
+fury/0032-webgpu-adapter.patch
+fury/0033-client-rects.patch
+fury/0040-audio-noise.patch
+fury/0041-speech-voices.patch
+fury/0050-font-fallback-filter.patch
+fury/0060-media-devices.patch
+fury/0070-webrtc-policy.patch
+fury/0080-timezone-icu.patch
+fury/0081-intl-locale.patch
+fury/0082-geolocation.patch
+fury/0090-permissions-consistency.patch
+fury/0110-os-crypt-key.patch
+fury/0120-performance-memory.patch
+fury/0121-battery-status.patch
+fury/0122-network-information.patch
+fury/0300-remove-cdc-vars.patch
+fury/0900-branding.patch
+fury/0901-disable-google-services.patch
+fury/0902-no-api-keys-infobar.patch
+fury/0906-translate-without-api-key.patch
+fury/0908-extensions-except-keeps-the-rest.patch
+#
+# 2. Build fixes for Windows from ungoogled-chromium-windows 144.0.7559.132-1.1 (BSD-3) -- the ones that change how the
+#    tree builds with its toolchain, not how the browser behaves. Left out: disable-encryption, disable-machine-id, compile-mini-installer, disable-download-warning-prompt, fix-building-without-safebrowsing.
+ungoogled-chromium/windows/windows-disable-reorder-fix-linking.patch
+ungoogled-chromium/windows/windows-disable-win-build-output.patch
+ungoogled-chromium/windows/windows-disable-rcpy.patch
+ungoogled-chromium/windows/windows-fix-building-gn.patch
+ungoogled-chromium/windows/windows-no-unknown-warnings.patch
+ungoogled-chromium/windows/windows-fix-rc.patch
+ungoogled-chromium/windows/windows-disable-event-log.patch
+ungoogled-chromium/windows/windows-fix-clang-format-exe.patch
+ungoogled-chromium/windows/windows-disable-rlz.patch
+ungoogled-chromium/windows/windows-fix-command-ids.patch
+ungoogled-chromium/windows/windows-fix-rc-terminating-error.patch
+ungoogled-chromium/windows/windows-fix-generate-resource-allowed-list.patch
+ungoogled-chromium/windows/windows-disable-clang-version-check.patch
+ungoogled-chromium/windows/windows-fix-licenses-gn-path.patch
+ungoogled-chromium/windows/windows-fix-building-with-rust.patch
+ungoogled-chromium/windows/windows-fix-remove-unused-preferences-fields.patch
+ungoogled-chromium/windows/windows-fix-missing-includes.patch
+# From ungoogled-chromium 144.0.7559.132, build only.
+ungoogled-chromium/core/build-with-wasm-rollup.patch
+#
+# 3. Jarvis.
+jarvis/0001-win-fp-crt-fd.patch
+jarvis/0002-host-resolver-rules-from-config.patch
+jarvis/0004-window-app-id.patch

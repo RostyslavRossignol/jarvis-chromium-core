@@ -1,0 +1,136 @@
+# Origin:  Jarvis Browser (this repository). License: BSD-3-Clause, see LICENSE.
+# Applies after the Fury series (patches/fury), on top of its 0904-windows-profile-name.
+# Capability: window.appId
+#
+# Windows groups windows on the taskbar by their AppUserModelID. Chromium makes a browser window's from the base names of the
+# user data directory and the profile directory (chrome/browser/shell_integration_win.cc, GetProfileIdFromPath). Jarvis keeps
+# every profile in <home>\profiles\<uid>\data, so every profile's id ended in "data.Default": one stacked taskbar button for
+# all open profiles, with only the topmost showing.
+#
+# With the config key `window.appId` (a string; its ASCII letters and digits are used, 40 at most -- Core gives the profile's
+# uid) the id of every window of that browser is "<Chromium's browser id>.<window.appId>":
+#   * GetAppUserModelIdForBrowser and GetAppUserModelIdForApp put it where the path's profile id went, so the task manager,
+#     picture-in-picture, the jump list and app windows follow;
+#   * BrowserWindowPropertyManager gives DevTools, app and app-popup windows of the browser the browser's own id, so they stand
+#     with their profile's button and not in a pile of their own.
+# The button's caption, the relaunch name and the pinning ban of Fury's 0904 are set after this on the same window and are not
+# touched; nor is 0905's badge. The data directory does not move.
+#
+# WITHOUT the key, or when it holds no ASCII letter or digit, nothing changes. Shortcut migration (GetExpectedAppId) is left on
+# Chromium's own id: it reads other shortcuts' command lines, not this process's profile.
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+index 71a6f53..356512c 100644
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -6560,6 +6560,7 @@ static_library("browser") {
+       "//components/crash/core/app",
+       "//components/crash/core/app:crash_export_thunk_include",
+       "//components/device_signals/core/browser/win",
++      "//components/fury",
+       "//components/live_caption:utils",
+       "//components/os_crypt/async/browser:dpapi_key_provider",
+       "//components/stylus_handwriting/win",
+diff --git a/chrome/browser/shell_integration_win.cc b/chrome/browser/shell_integration_win.cc
+index ba504ed..ed2215c 100644
+--- a/chrome/browser/shell_integration_win.cc
++++ b/chrome/browser/shell_integration_win.cc
+@@ -59,6 +59,7 @@
+ #include "chrome/installer/util/install_util.h"
+ #include "chrome/installer/util/shell_util.h"
+ #include "chrome/services/util_win/public/mojom/util_win.mojom.h"
++#include "components/fury/fury_config.h"
+ #include "components/variations/variations_associated_data.h"
+ #include "mojo/public/cpp/bindings/remote.h"
+ 
+@@ -806,13 +807,57 @@ void SetAsDefaultClientForSchemeUsingSystemSettings(
+   ShellUtil::ShowMakeChromeDefaultProtocolClientSystemUI(chrome_exe, wscheme);
+ }
+ 
++std::wstring JarvisWindowAppId() {
++  const fury::FuryConfig* config = fury::FuryConfig::Get();
++  if (!config) {
++    return std::wstring();
++  }
++  std::optional<std::string> configured = config->GetString("window.appId");
++  if (!configured) {
++    return std::wstring();
++  }
++  // What Chromium keeps of a path's base name for the same purpose, less the
++  // dot; 40 so that three components stay whole inside the 128 characters an
++  // id may have (ShellUtil::BuildAppUserModelId).
++  std::wstring id;
++  for (const char c : *configured) {
++    if (id.size() >= 40) {
++      break;
++    }
++    if (base::IsAsciiAlpha(c) || base::IsAsciiDigit(c)) {
++      id += static_cast<wchar_t>(c);
++    }
++  }
++  return id;
++}
++
+ std::wstring GetAppUserModelIdForApp(const std::wstring& app_name,
+                                      const base::FilePath& profile_path) {
++  // Jarvis: every profile lives in a directory of the same name, so the id
++  // made from its path is the same for all of them and Windows stacks their
++  // windows in one taskbar button. The config says which profile this is.
++  const std::wstring jarvis_id = JarvisWindowAppId();
++  if (!jarvis_id.empty() && !profile_path.empty()) {
++    std::vector<std::wstring> components;
++    components.push_back(install_static::GetBaseAppId());
++    components.push_back(app_name);
++    components.push_back(jarvis_id);
++    return ShellUtil::BuildAppUserModelId(components);
++  }
+   return GetAppUserModelIdImpl(install_static::GetBaseAppId(), app_name,
+                                profile_path);
+ }
+ 
+ std::wstring GetAppUserModelIdForBrowser(const base::FilePath& profile_path) {
++  // Jarvis: as in GetAppUserModelIdForApp().
++  const std::wstring jarvis_id = JarvisWindowAppId();
++  if (!jarvis_id.empty() && !profile_path.empty()) {
++    std::vector<std::wstring> components;
++    components.push_back(
++        ShellUtil::GetBrowserModelId(InstallUtil::IsPerUserInstall()));
++    components.push_back(jarvis_id);
++    return ShellUtil::BuildAppUserModelId(components);
++  }
+   return GetAppUserModelIdImpl(
+       std::wstring(),
+       ShellUtil::GetBrowserModelId(InstallUtil::IsPerUserInstall()),
+diff --git a/chrome/browser/shell_integration_win.h b/chrome/browser/shell_integration_win.h
+index c7181c2..9a1498c 100644
+--- a/chrome/browser/shell_integration_win.h
++++ b/chrome/browser/shell_integration_win.h
+@@ -63,6 +63,12 @@ std::wstring GetAppUserModelIdForApp(const std::wstring& app_name,
+ // on user-level installs.
+ std::wstring GetAppUserModelIdForBrowser(const base::FilePath& profile_path);
+ 
++// Jarvis: the id the fingerprint config gives this browser's windows
++// ("window.appId": its ASCII letters and digits, 40 at most), which the two
++// functions above then use in place of the id made from the profile's path.
++// Empty when there is no config or no such key: nothing changes then.
++std::wstring JarvisWindowAppId();
++
+ // Returns the taskbar pin state of Chrome via the IsPinnedToTaskbarCallback.
+ // The first bool is true if the state could be calculated, and the second bool
+ // is true if Chrome is pinned to the taskbar.
+diff --git a/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc b/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc
+index 1a62480..5ed46e8 100644
+--- a/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc
++++ b/chrome/browser/ui/views/frame/browser_window_property_manager_win.cc
+@@ -58,6 +58,12 @@ void BrowserWindowPropertyManager::UpdateWindowProperties() {
+                 base::UTF8ToWide(browser->app_name()), profile->GetPath())
+           : shell_integration::win::GetAppUserModelIdForBrowser(
+                 profile->GetPath());
++  // Jarvis: with window.appId every window of this browser -- DevTools, app
++  // and app-popup windows too -- stands with its profile's taskbar button.
++  if (!shell_integration::win::JarvisWindowAppId().empty()) {
++    app_id =
++        shell_integration::win::GetAppUserModelIdForBrowser(profile->GetPath());
++  }
+   // Apps set their relaunch details based on app's details.
+   if (browser->is_type_app() || browser->is_type_app_popup()) {
+     ExtensionRegistry* registry = ExtensionRegistry::Get(profile);
