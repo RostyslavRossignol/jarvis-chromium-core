@@ -12,14 +12,37 @@ on:
       run_id:
         description: The build run whose package to verify
         required: true
+  # Finished builds verified again without a sign-in: their run ids stand in verify/again.json, and a push of that file runs this.
+  push:
+    branches: [main]
+    paths: [verify/again.json]
 
 permissions:
   contents: write
   actions: read
 
 jobs:
+  which:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    outputs:
+      runs: ${{ steps.runs.outputs.runs }}
+    steps:
+      - uses: actions/checkout@v5
+        if: github.event_name == 'push'
+      - id: runs
+        env:
+          ONE: ${{ github.event.workflow_run.id || inputs.run_id }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = push ]; then runs=$(jq -c 'map(tostring | select(test("^[0-9]+$")))' verify/again.json); else runs=$(jq -cn --arg one "$ONE" '[$one]'); fi
+          echo "runs=$runs" >> "$GITHUB_OUTPUT"
+
   verify:
-    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    needs: which
+    strategy:
+      fail-fast: false
+      matrix:
+        run: ${{ fromJSON(needs.which.outputs.runs) }}
     runs-on: windows-2022
     timeout-minutes: 60
     steps:
@@ -28,7 +51,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
+          RUN: ${{ matrix.run }}
         run: |
           $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN" | ConvertFrom-Json
           if ($run.path -notlike '.github/workflows/build.yml*') { throw "run $env:RUN is $($run.path), not a build" }
@@ -44,7 +67,7 @@ jobs:
         with:
           name: jarvis-chromium-core-windows-x64
           path: package
-          run-id: ${{ github.event.workflow_run.id || inputs.run_id }}
+          run-id: ${{ matrix.run }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
       - name: Check its sha256 and unpack
         shell: pwsh
@@ -65,13 +88,27 @@ jobs:
           # chrome.exe --version prints nothing on Windows (it would start a browser): read the file's own version instead.
           Write-Host "chrome.exe $($chrome.VersionInfo.ProductVersion), $([math]::Round($zip.Length / 1MB)) MB package, sha256 $got"
       - name: Functional claims
-        run: node verify/verify.mjs "$env:CHROME" "$env:CORE_VERSION"
         shell: pwsh
+        # A start that breaks before the claims are judged (no verify-results.json) is tried again, twice at most; a claim found false
+        # never is. Why it failed goes into the annotation, which is public: the log itself needs a sign-in.
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          foreach ($try in 1..3) {
+            node verify/verify.mjs "$env:CHROME" "$env:CORE_VERSION" 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath verify-output.txt
+            $code = $LASTEXITCODE
+            if ($code -eq 0) { exit 0 }
+            $said = (Get-Content verify-output.txt | Where-Object { $_ -match 'FAIL|false|Error|error|at ' -or $_ -match '^\s*[x✗✖]' } | Select-Object -Last 25) -join '%0A'
+            Write-Host "::error title=verify $env:CORE_TAG, try $try::$said"
+            if (Test-Path verify-results.json) { break }
+            Get-Process chrome -ErrorAction SilentlyContinue | Stop-Process -Force
+            Start-Sleep -Seconds 10
+          }
+          exit $code
       - name: Keep the results
         if: always()
         uses: actions/upload-artifact@v5
         with:
-          name: verify-results
+          name: verify-results-${{ matrix.run }}
           path: verify-results.json
           if-no-files-found: ignore
       # Only after every claim held (the step above fails otherwise), and only for a build of a version tag. A manual re-run of the
@@ -81,7 +118,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RUN: ${{ github.event.workflow_run.id || inputs.run_id }}
+          RUN: ${{ matrix.run }}
         run: |
           $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:RUN" | ConvertFrom-Json
           if ($run.path -notlike '.github/workflows/build.yml*' -or $run.conclusion -ne 'success' -or -not $run.head_branch.StartsWith('1')) {
