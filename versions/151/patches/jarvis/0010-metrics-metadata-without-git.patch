@@ -1,0 +1,15 @@
+# Origin:  Chromium 152, the same line (tools/metrics/BUILD.gn). Build only: nothing of the browser changes.
+# 151 defines the target histograms_xml only in a git checkout, but asks for it whenever generate_location_tags is set, so
+# gn gen stops in a tree from Google's tarball: "metrics_metadata needs histograms_xml". 152 asks under the same condition.
+diff --git a/tools/metrics/BUILD.gn b/tools/metrics/BUILD.gn
+--- a/tools/metrics/BUILD.gn
++++ b/tools/metrics/BUILD.gn
+@@ -45,7 +45,7 @@
+   # for non-git checkouts.
+   # TODO(crbug.com/329080012): Remove this once dirmd works in non-git
+   # checkouts.
+-  if (generate_location_tags) {
++  if (path_exists("//.git")) {
+     deps += [ ":histograms_xml" ]
+   }
+ }

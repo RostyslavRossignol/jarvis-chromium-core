@@ -59,3 +59,4 @@ ungoogled-chromium/core/build-with-wasm-rollup.patch
 jarvis/0001-win-fp-crt-fd.patch
 jarvis/0002-host-resolver-rules-from-config.patch
 jarvis/0004-window-app-id.patch
+jarvis/0010-metrics-metadata-without-git.patch

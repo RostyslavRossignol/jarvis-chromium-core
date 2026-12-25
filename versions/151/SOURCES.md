@@ -20,4 +20,4 @@ Left out:
 
 Differences by hand:
 
-- None.
+- `jarvis/0010`: a line of `tools/metrics/BUILD.gn` as 152 has it, or `gn gen` stops outside a git checkout.

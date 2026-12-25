@@ -39,13 +39,15 @@ _GITHUB_RAW = 'https://raw.githubusercontent.com/chromium/chromium/{ref}/{path}'
 _GITILES = '{repo}/+/{ref}/{path}?format=TEXT'
 _SRC_REPO = 'https://chromium.googlesource.com/chromium/src'
 _MISSING = b'\0missing\0'
+# About eight minutes in all: many builds started together are throttled by the servers for a while.
+_ATTEMPTS = 10
 # In the tarball only as unpacked CIPD packages: there is no public file to check a patch against.
 _TARBALL_ONLY = ('third_party/typescript/', 'third_party/node/')
 
 
 def _get(url):
     """The body of url, None for a 404; other failures are retried, then raised."""
-    for attempt in range(6):
+    for attempt in range(_ATTEMPTS):
         try:
             request = urllib.request.Request(url, headers={'User-Agent': 'check-series'})
             with urllib.request.urlopen(request, timeout=60) as response:
@@ -53,12 +55,12 @@ def _get(url):
         except urllib.error.HTTPError as exc:
             if exc.code == 404:
                 return None
-            if attempt == 5:
+            if attempt == _ATTEMPTS - 1:
                 raise
         except (urllib.error.URLError, TimeoutError, ConnectionError):
-            if attempt == 5:
+            if attempt == _ATTEMPTS - 1:
                 raise
-        time.sleep(3 * (attempt + 1))
+        time.sleep(min(90, 3 * 2 ** attempt))
     return None
 
 
