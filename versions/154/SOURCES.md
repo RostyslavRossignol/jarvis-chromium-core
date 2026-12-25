@@ -19,4 +19,5 @@ Left out:
 
 Differences by hand:
 
+- `0131`: without `force_viewport_meta`, a flag of 155; here the mobile emulation turns `<meta viewport>` on itself.
 - `0130`, `0132`: the same lines at another place. `0904`: the file is compiled inside `chrome/browser/ui`, so one dependency is not needed.

@@ -108,4 +108,6 @@ RENAMES = [
 bool FuryKeyProvider::UseForEncryption() {"""),
     # The controller has no lock before 144.
     ('fury/0080-timezone-icu.patch', 143, CORE + 'timezone/timezone_controller.cc', '        base::AutoLock locker(instance().lock_);\n', ''),
+    # Until 155 kMobile itself turns <meta viewport> on (DevToolsEmulator::EnableMobileEmulation); the flag of its own came with 155.
+    ('fury/0131-mobile-screen.patch', 154, CORE + 'frame/web_frame_widget_impl.cc', '  params.force_viewport_meta = true;\n', ''),
 ]

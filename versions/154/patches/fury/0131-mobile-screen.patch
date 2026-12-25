@@ -293,7 +293,7 @@ index 034fb7e..6ca250c 100644
  
  void ScreenMetricsEmulator::UpdateVisualProperties(
 diff --git a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
-index 0495154..211bc17 100644
+index 0495154..808ba40 100644
 --- a/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
 +++ b/third_party/blink/renderer/core/frame/web_frame_widget_impl.cc
 @@ -30,6 +30,8 @@
@@ -305,7 +305,7 @@ index 0495154..211bc17 100644
  #include <algorithm>
  #include <memory>
  #include <optional>
-@@ -204,6 +206,88 @@ namespace blink {
+@@ -204,6 +206,87 @@ namespace blink {
  
  namespace {
  
@@ -348,7 +348,6 @@ index 0495154..211bc17 100644
 +                        : display::mojom::ScreenOrientation::kLandscapePrimary;
 +  params.screen_orientation_angle = 0;
 +  params.force_android_overlay_scrollbar = true;
-+  params.force_viewport_meta = true;
 +  return params;
 +}
 +
@@ -394,7 +393,7 @@ index 0495154..211bc17 100644
  Element* GetElementFromDOMNodeId(DOMNodeIdType target_dom_node_id) {
    if (target_dom_node_id.is_null()) {
      return nullptr;
-@@ -1984,6 +2068,21 @@ void WebFrameWidgetImpl::UpdateVisualProperties(
+@@ -1984,6 +2067,21 @@ void WebFrameWidgetImpl::UpdateVisualProperties(
    SetApplicationContext(visual_properties.application_context);
  
    if (ForMainFrame()) {
@@ -416,7 +415,7 @@ index 0495154..211bc17 100644
      SetAutoResizeMode(
          visual_properties.auto_resize_enabled,
          visual_properties.min_size_for_auto_resize,
-@@ -2104,6 +2203,12 @@ void WebFrameWidgetImpl::UpdateVisualProperties(
+@@ -2104,6 +2202,12 @@ void WebFrameWidgetImpl::UpdateVisualProperties(
        unbounded_surface_state_->host_->UpdateBounds(bounds);
      }
    }
@@ -429,7 +428,7 @@ index 0495154..211bc17 100644
  }
  
  void WebFrameWidgetImpl::ApplyVisualPropertiesSizing(
-@@ -2493,6 +2598,38 @@ void WebFrameWidgetImpl::DisableDeviceEmulation() {
+@@ -2493,6 +2597,38 @@ void WebFrameWidgetImpl::DisableDeviceEmulation() {
      device_emulator_->DisableAndApply();
    }
    device_emulator_ = nullptr;
@@ -468,7 +467,7 @@ index 0495154..211bc17 100644
  }
  
  void WebFrameWidgetImpl::SetIsInertForSubFrame(bool inert) {
-@@ -3742,6 +3879,44 @@ const display::ScreenInfos& WebFrameWidgetImpl::GetOriginalScreenInfos() {
+@@ -3742,6 +3878,44 @@ const display::ScreenInfos& WebFrameWidgetImpl::GetOriginalScreenInfos() {
    return widget_base_->screen_infos();
  }
  
@@ -513,7 +512,7 @@ index 0495154..211bc17 100644
  gfx::Rect WebFrameWidgetImpl::WindowRect() {
    return widget_base_->WindowRect();
  }
-@@ -4544,6 +4719,8 @@ void WebFrameWidgetImpl::DidNavigate() {
+@@ -4544,6 +4718,8 @@ void WebFrameWidgetImpl::DidNavigate() {
    if (RuntimeEnabledFeatures::UnboundedElementEnabled()) {
      OnDismissed();
    }
@@ -522,7 +521,7 @@ index 0495154..211bc17 100644
  }
  
  void WebFrameWidgetImpl::FlushInputForTesting(base::OnceClosure done_callback) {
-@@ -5308,13 +5485,15 @@ void WebFrameWidgetImpl::SetScreenMetricsEmulationParameters(
+@@ -5308,13 +5484,15 @@ void WebFrameWidgetImpl::SetScreenMetricsEmulationParameters(
  void WebFrameWidgetImpl::SetScreenInfoAndSize(
      const display::ScreenInfos& screen_infos,
      const gfx::Size& widget_size_in_dips,
@@ -540,7 +539,7 @@ index 0495154..211bc17 100644
  }
  
  float WebFrameWidgetImpl::GetCompositingScaleFactor() {
-@@ -5557,12 +5736,18 @@ void WebFrameWidgetImpl::DidUpdateSurfaceAndScreen(
+@@ -5557,12 +5735,18 @@ void WebFrameWidgetImpl::DidUpdateSurfaceAndScreen(
          }
        });
  
