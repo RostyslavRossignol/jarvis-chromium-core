@@ -44,18 +44,14 @@ EDITS = {
 """, """    return MakeGarbageCollected<DOMRectList>();
   }
 
-  // Sub-pixel and derived from the value itself, so the same element measured
-  // twice gives the same answer. The same perturbation, at the same step, as
-  // in GetBoundingClientRectNoLifecycleUpdate below, so the two agree.
-  uint64_t fury_seed = 0;
-  if (fury::GetClientRectsNoiseSeed(&fury_seed)) {
+  // Derived from the edges themselves, so the same element measured twice gives
+  // the same answer. The same perturbation, at the same step, as in
+  // GetBoundingClientRectNoLifecycleUpdate below, so the two agree.
+  uint64_t seed = 0;
+  if (fury::GetClientRectsNoiseSeed(&seed)) {
     for (auto& quad : quads) {
-      const gfx::RectF rect = quad.BoundingBox();
       quad = gfx::QuadF(
-          gfx::RectF(fury::PerturbRectValue(fury_seed, rect.x()),
-                     fury::PerturbRectValue(fury_seed, rect.y()),
-                     fury::PerturbRectValue(fury_seed, rect.width()),
-                     fury::PerturbRectValue(fury_seed, rect.height())));
+          FuryPerturbClientRect(seed, quad.BoundingBox(), GetLayoutObject()));
     }
   }
 
@@ -64,7 +60,8 @@ EDITS = {
   GetDocument().AdjustQuadsForScrollAndAbsoluteZoom(quads,
 """),
         ('  gfx::RectF result = GetBoundingClientRectNoLifecycleUpdateNoAdjustment();\n  if (result == gfx::RectF()) {\n    return result;\n  }\n\n',
-         '  gfx::RectF result = GetBoundingClientRectNoLifecycleUpdateNoAdjustment();\n  if (result == gfx::RectF()) {\n    return result;\n  }\n\n{H2}')]]},
+         '  gfx::RectF result = GetBoundingClientRectNoLifecycleUpdateNoAdjustment();\n  if (result == gfx::RectF()) {\n    return result;\n  }\n\n{H3}'),
+        ('DOMRectList* Element::getClientRects() {\n', '{H1}DOMRectList* Element::getClientRects() {\n')]]},
     # Up to 148 the state landed in VerifyPermissionsAndReturnStatus. The helper goes right before TaskComplete, its only user.
     ('fury/0090-permissions-consistency.patch', 'third_party/blink/renderer/modules/permissions/permissions.cc'): {'instead': 148, 'try': [[
         ('#include "third_party/blink/renderer/modules/permissions/permissions.h"\n\n', '#include "third_party/blink/renderer/modules/permissions/permissions.h"\n\n{H0}'),

@@ -12,7 +12,7 @@ User-Agent says Chrome 157 runs Chromium 157.
 | 156 | `156.0.8078.82` | `3d73f83` (155's), 37 patches + 6 from 158's, one hunk ported | `156.0.8078.79-1.1` | 0001 0002 0004 |
 | 155 | `155.0.8059.86` | `3d73f83`, 37 patches + 6 from 158's | `155.0.8059.84-1.1` | 0001 0002 0004 |
 | 154 | `154.0.8037.97` | ported from 155's, 41 patches | `154.0.8037.97-1.1` | 0001 0002 0004 |
-| 153 | `153.0.8010.55` | `a98ff87`, 28 patches + 4 from 158's, 0030 and 0031 from 155's | `153.0.8010.52-1.1` | 0001 0002 0004 |
+| 153 | `153.0.8010.55` | `a98ff87`, 28 patches + 4 from 158's, 0030, 0031 and 0033 from 155's | `153.0.8010.52-1.1` | 0001 0002 0004 |
 | 152 | `152.0.7977.82` | ported from 153's, 29 patches | `152.0.7977.82-1.1` | 0001 0002 0004 |
 | 151 | `151.0.7922.173` | ported from 153's, 29 patches | `151.0.7922.173-1.1` | 0001 0002 0004 |
 | 150 | `150.0.7871.186` | ported from 153's, 29 patches | `150.0.7871.186-1.1` | 0001 0002 0004 |
@@ -115,7 +115,7 @@ then.
 | 157 | 0907 (default extensions); jarvis 0003 | 0030 canvas noise (no noise masks, no noise for a GPU canvas copied to 2D), 0010, 0012, 0020, 0040 audio, 0071, 0131 |
 | 156, 155 | 0042 network voices, 0063/0064/0065 CDM, 0071 WebRTC synthetic candidates, 0123 built-in AI, 0136 mobile APIs, 0305 background window, 0905 badge, 0907; jarvis 0003 | 0030, 0031 WebGL parameters, 0032, 0040, 0041 voices, 0010, 0012, 0020, 0130, 0131, 0135, 0302, 0904 |
 | 154 | as 155, and 0302, 0303 (Fury's launch restrictions, not used) | as 155 |
-| 153 | all of the above and 0051/0052 font filters, 0130-0136 phone personas, 0904 taskbar name | 0033 ClientRects, 0050 fonts, 0001, 0020, 0040, 0041, 0081 |
+| 153 | all of the above and 0051/0052 font filters, 0130-0136 phone personas, 0904 taskbar name | 0050 fonts, 0001, 0020, 0040, 0041, 0081 |
 | 152 to 141 | as 153, and 0302, 0303 (not used); 0083 is not needed there (ICU writes that date) | as 153: its series, ported |
 
 ## Status

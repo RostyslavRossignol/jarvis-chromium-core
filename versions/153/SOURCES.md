@@ -24,3 +24,5 @@ opaque pixels anywhere, which a WebGL scene without noise contradicts (verify sa
 
 - `patches/fury/0030-canvas-noise.patch`
 - `patches/fury/0031-webgl-params.patch`
+- `patches/fury/0033-client-rects.patch` (`--take 155:0033`), and for it `components/fury/fury_noise.{h,cc}` inside `0001` are 155's: an edge
+  moves by whole layout units, where 153's own noise made numbers no Chrome reports, and a Range is moved as the element is
