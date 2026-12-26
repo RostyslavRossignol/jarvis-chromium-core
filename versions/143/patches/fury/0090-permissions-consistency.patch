@@ -50,7 +50,7 @@ index 0cb5752..9a12e61 100644
    // iframes. This should be reflected in calls getting permission status.
    //
 diff --git a/third_party/blink/renderer/modules/permissions/permissions.cc b/third_party/blink/renderer/modules/permissions/permissions.cc
-index 310dcf9..bcc21f7 100644
+index 310dcf9..8d83fd8 100644
 --- a/third_party/blink/renderer/modules/permissions/permissions.cc
 +++ b/third_party/blink/renderer/modules/permissions/permissions.cc
 @@ -4,6 +4,8 @@
@@ -89,7 +89,7 @@ index 310dcf9..bcc21f7 100644
 +      return "clipboard-read";
 +    case PermissionName::CLIPBOARD_WRITE:
 +      return "clipboard-write";
-+    case PermissionName::PERSISTENT_STORAGE:
++    case PermissionName::DURABLE_STORAGE:
 +      return "persistent-storage";
 +    case PermissionName::LOCAL_FONTS:
 +      // Real Chrome gates queryLocalFonts() behind this, and patch 0050 makes
@@ -106,9 +106,9 @@ index 310dcf9..bcc21f7 100644
  void Permissions::TaskComplete(
      ScriptPromiseResolver<PermissionStatus>* resolver,
      mojom::blink::PermissionDescriptorPtr descriptor,
-@@ -335,6 +374,49 @@ void Permissions::VerifyPermissionsAndReturnStatus(
-     if (internal_index == last_verified_permission_index)
-       last_verified_permission_index = -1;
+@@ -267,6 +306,49 @@ void Permissions::TaskComplete(
+       resolver->GetExecutionContext()->IsContextDestroyed())
+     return;
  
 +  // Substitutes the state and nothing else: the listener, the PermissionStatus
 +  // object and the change-event plumbing are all still the real ones, so a page
@@ -129,7 +129,7 @@ index 310dcf9..bcc21f7 100644
 +  // produce, and it was ours. A decision the user has made is the truth, and
 +  // reporting it is not a leak: every browser reports it. Mirrored in
 +  // notification.cc, which has to make the same call for its own vocabulary.
-+  if (result->status == mojom::blink::PermissionStatus::ASK) {
++  if (result == mojom::blink::PermissionStatus::ASK) {
 +    if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
 +      if (const char* key = FuryPermissionConfigKey(descriptor->name)) {
 +        if (std::optional<std::string> want =
@@ -143,7 +143,7 @@ index 310dcf9..bcc21f7 100644
 +            status = mojom::blink::PermissionStatus::ASK;
 +          }
 +          if (status) {
-+            result->status = *status;
++            result = *status;
 +          } else {
 +            LOG(ERROR) << "fury: permissions." << key << " must be granted, "
 +                       << "denied or prompt; got " << *want;
@@ -153,6 +153,6 @@ index 310dcf9..bcc21f7 100644
 +    }
 +  }
 +
-     PermissionStatusListener* listener = GetOrCreatePermissionStatusListener(
-         results[internal_index], descriptors[internal_index]->Clone());
-     if (listener) {
+   PermissionStatusListener* listener =
+       GetOrCreatePermissionStatusListener(result, std::move(descriptor));
+   if (listener)

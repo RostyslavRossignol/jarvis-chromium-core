@@ -101,7 +101,8 @@ Locally on Windows (Visual Studio 2022 with C++, Windows SDK 10.0.28000, Python 
     python tools/check_series.py 160
 
 `add_version.py` lays out `versions/<major>/` from the three upstream parts and copies the own patches from the nearest
-core; `check_series.py` says which hunks need porting. A rebuild of an existing core raises `revision.txt`.
+core; `check_series.py` says which hunks need porting. After `tools/port_series.py`, `python tools/check_places.py <major> <from>` says whether
+every added line stands in the function it stands in at the source: `patch` lands in the wrong one without a word. A rebuild of an existing core raises `revision.txt`.
 
 ## Older cores
 

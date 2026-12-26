@@ -80,7 +80,7 @@ index 0d60244..c7b239c 100644
        frame->GetPage()->GetChromeClient().GetScreenInfo(*frame);
    if (screen_info.is_monochrome) {
 diff --git a/third_party/blink/renderer/core/frame/local_dom_window.cc b/third_party/blink/renderer/core/frame/local_dom_window.cc
-index f442c8d..264ff4d 100644
+index f442c8d..37fcc8c 100644
 --- a/third_party/blink/renderer/core/frame/local_dom_window.cc
 +++ b/third_party/blink/renderer/core/frame/local_dom_window.cc
 @@ -26,6 +26,8 @@
@@ -92,7 +92,7 @@ index f442c8d..264ff4d 100644
  #include <memory>
  #include <optional>
  #include <utility>
-@@ -1678,6 +1680,27 @@ int LocalDOMWindow::screenX() const {
+@@ -1588,6 +1590,27 @@ int LocalDOMWindow::outerHeight() const {
      return 0;
  
    ChromeClient& chrome_client = page->GetChromeClient();
@@ -119,8 +119,8 @@ index f442c8d..264ff4d 100644
 +
    if (page->GetSettings().GetReportScreenSizeInPhysicalPixelsQuirk()) {
      return static_cast<int>(
-         lroundf(chrome_client.RootWindowRect(*frame).x() *
-@@ -1696,6 +1719,18 @@ int LocalDOMWindow::screenY() const {
+         lroundf(chrome_client.RootWindowRect(*frame).height() *
+@@ -1613,6 +1636,18 @@ int LocalDOMWindow::outerWidth() const {
      return 0;
  
    ChromeClient& chrome_client = page->GetChromeClient();
@@ -138,7 +138,7 @@ index f442c8d..264ff4d 100644
 +
    if (page->GetSettings().GetReportScreenSizeInPhysicalPixelsQuirk()) {
      return static_cast<int>(
-         lroundf(chrome_client.RootWindowRect(*frame).y() *
+         lroundf(chrome_client.RootWindowRect(*frame).width() *
 @@ -1803,6 +1838,15 @@ double LocalDOMWindow::devicePixelRatio() const {
    if (!GetFrame())
      return 0.0;

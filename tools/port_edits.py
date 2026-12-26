@@ -4,7 +4,71 @@ DROP = r'/(0302-devtools-lock|0303-data-export-lock)'
 # Up to that major the patch has nothing to mend: document.lastModified is written there by ICU, whose zone 0080 sets.
 GONE = {'fury/0083-last-modified-timezone.patch': 152}
 CORE = 'third_party/blink/renderer/core/'
+OUTER = """    return %s();
+  }
+
+  Page* page = frame->GetPage();
+  if (!page)
+    return 0;
+
+  ChromeClient& chrome_client = page->GetChromeClient();
+"""
+TASK = """void Permissions::TaskComplete(
+    ScriptPromiseResolver<PermissionStatus>* resolver,
+    mojom::blink::PermissionDescriptorPtr descriptor,
+    mojom::blink::PermissionStatus result) {
+  if (!resolver->GetExecutionContext() ||
+      resolver->GetExecutionContext()->IsContextDestroyed())
+    return;
+
+"""
+# 'instead': N -- up to N the section is never given to `patch`: the same lines stand in several functions of the file, and it found the
+# wrong one (tools/check_places.py says where every added line stands). {H0}, {H1}... are what each hunk of the section adds.
 EDITS = {
+    # Up to 150 outerHeight, outerWidth, screenX and screenY share the context: the window's size was given for its position.
+    ('fury/0020-screen-window.patch', CORE + 'frame/local_dom_window.cc'): {'instead': 150, 'try': [[
+        ('#include "third_party/blink/renderer/core/frame/local_dom_window.h"\n\n', '#include "third_party/blink/renderer/core/frame/local_dom_window.h"\n\n{H0}'),
+        (OUTER % 'innerHeight', OUTER % 'innerHeight' + '{H1}'),
+        (OUTER % 'innerWidth', OUTER % 'innerWidth' + '{H2}'),
+        ('double LocalDOMWindow::devicePixelRatio() const {\n  if (!GetFrame())\n    return 0.0;\n\n', 'double LocalDOMWindow::devicePixelRatio() const {\n  if (!GetFrame())\n    return 0.0;\n\n{H3}')]]},
+    # Before 143 there is no GetClientRectsNoAdjustment: getClientRects works on the quads itself. Noised before the zoom is taken
+    # off, as the later versions do, so that it agrees with getBoundingClientRect.
+    ('fury/0033-client-rects.patch', CORE + 'dom/element.cc'): {'instead': 142, 'try': [[
+        ('#include "third_party/blink/renderer/core/dom/element.h"\n\n', '#include "third_party/blink/renderer/core/dom/element.h"\n\n{H0}'),
+        ("""    return MakeGarbageCollected<DOMRectList>();
+  }
+
+  LayoutObject* element_layout_object = GetLayoutObject();
+  DCHECK(element_layout_object);
+  GetDocument().AdjustQuadsForScrollAndAbsoluteZoom(quads,
+""", """    return MakeGarbageCollected<DOMRectList>();
+  }
+
+  // Sub-pixel and derived from the value itself, so the same element measured
+  // twice gives the same answer. The same perturbation, at the same step, as
+  // in GetBoundingClientRectNoLifecycleUpdate below, so the two agree.
+  uint64_t fury_seed = 0;
+  if (fury::GetClientRectsNoiseSeed(&fury_seed)) {
+    for (auto& quad : quads) {
+      const gfx::RectF rect = quad.BoundingBox();
+      quad = gfx::QuadF(
+          gfx::RectF(fury::PerturbRectValue(fury_seed, rect.x()),
+                     fury::PerturbRectValue(fury_seed, rect.y()),
+                     fury::PerturbRectValue(fury_seed, rect.width()),
+                     fury::PerturbRectValue(fury_seed, rect.height())));
+    }
+  }
+
+  LayoutObject* element_layout_object = GetLayoutObject();
+  DCHECK(element_layout_object);
+  GetDocument().AdjustQuadsForScrollAndAbsoluteZoom(quads,
+"""),
+        ('  gfx::RectF result = GetBoundingClientRectNoLifecycleUpdateNoAdjustment();\n  if (result == gfx::RectF()) {\n    return result;\n  }\n\n',
+         '  gfx::RectF result = GetBoundingClientRectNoLifecycleUpdateNoAdjustment();\n  if (result == gfx::RectF()) {\n    return result;\n  }\n\n{H2}')]]},
+    # Up to 148 the state landed in VerifyPermissionsAndReturnStatus. The helper goes right before TaskComplete, its only user.
+    ('fury/0090-permissions-consistency.patch', 'third_party/blink/renderer/modules/permissions/permissions.cc'): {'instead': 148, 'try': [[
+        ('#include "third_party/blink/renderer/modules/permissions/permissions.h"\n\n', '#include "third_party/blink/renderer/modules/permissions/permissions.h"\n\n{H0}'),
+        (TASK, '{H1}' + TASK + '{H2}')]]},
     ('fury/0001-fp-config-plumbing.patch', CORE + 'BUILD.gn'): {'try': [
         [('    ":xml_ffi",\n    "//base",\n    "//components/', '    ":xml_ffi",\n    "//base",\n    "//components/fury",\n    "//components/')],
         [('    ":make_deprecation_info",\n    "//base",\n', '    ":make_deprecation_info",\n    "//base",\n    "//components/fury",\n')]]},
@@ -81,6 +145,13 @@ EDITS = {
 # (patch or None for every one, the last major it holds for, file or None for every file of the patch, was, now): what landed, but names
 # something that version calls otherwise.
 RENAMES = [
+    # Up to 148 the callback is given the bare status, not PermissionStatusWithDetailsPtr. Our two lines only: 148 itself reads
+    # result->status in other functions of the file.
+    ('fury/0090-permissions-consistency.patch', 148, 'third_party/blink/renderer/modules/permissions/permissions.cc',
+     '  if (result->status == mojom::blink::PermissionStatus::ASK) {\n    if (const fury::', '  if (result == mojom::blink::PermissionStatus::ASK) {\n    if (const fury::'),
+    ('fury/0090-permissions-consistency.patch', 148, 'third_party/blink/renderer/modules/permissions/permissions.cc', 'result->status = *status;', 'result = *status;'),
+    # permission.mojom renamed it in 146.
+    ('fury/0090-permissions-consistency.patch', 145, 'third_party/blink/renderer/modules/permissions/permissions.cc', 'PermissionName::PERSISTENT_STORAGE', 'PermissionName::DURABLE_STORAGE'),
     (None, 147, None, 'String::FromUtf8(', 'String::FromUTF8('),
     ('fury/0001-fp-config-plumbing.patch', 146, 'content/browser/child_process_launcher_helper.cc',
      """  base::shared_memory::SharedMemorySwitch shared_memory_switch(

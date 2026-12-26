@@ -1,5 +1,5 @@
 diff --git a/third_party/blink/renderer/core/dom/element.cc b/third_party/blink/renderer/core/dom/element.cc
-index db0cbec..aab99b5 100644
+index db0cbec..7788f8d 100644
 --- a/third_party/blink/renderer/core/dom/element.cc
 +++ b/third_party/blink/renderer/core/dom/element.cc
 @@ -26,6 +26,8 @@
@@ -11,28 +11,29 @@ index db0cbec..aab99b5 100644
  #include <algorithm>
  #include <bitset>
  #include <limits>
-@@ -3204,6 +3206,20 @@ gfx::RectF Element::GetBoundingClientRectNoLifecycleUpdateNoAdjustment() const {
-   for (auto& quad : quads) {
-     result.Union(quad.BoundingBox());
+@@ -3186,6 +3188,21 @@ DOMRectList* Element::getClientRects() {
+     return MakeGarbageCollected<DOMRectList>();
    }
-+
-+  // getClientRects() and getBoundingClientRect() both read through here, so one
-+  // override keeps them agreeing. Sub-pixel and derived from the value itself,
-+  // so the same element measured twice gives the same answer — a detector that
-+  // loops over getBoundingClientRect() must not see geometry drift.
-+  uint64_t seed = 0;
-+  if (fury::GetClientRectsNoiseSeed(&seed)) {
-+    for (auto& rect : result) {
-+      rect.SetRect(fury::PerturbRectValue(seed, rect.x()),
-+                   fury::PerturbRectValue(seed, rect.y()),
-+                   fury::PerturbRectValue(seed, rect.width()),
-+                   fury::PerturbRectValue(seed, rect.height()));
+ 
++  // Sub-pixel and derived from the value itself, so the same element measured
++  // twice gives the same answer. The same perturbation, at the same step, as
++  // in GetBoundingClientRectNoLifecycleUpdate below, so the two agree.
++  uint64_t fury_seed = 0;
++  if (fury::GetClientRectsNoiseSeed(&fury_seed)) {
++    for (auto& quad : quads) {
++      const gfx::RectF rect = quad.BoundingBox();
++      quad = gfx::QuadF(
++          gfx::RectF(fury::PerturbRectValue(fury_seed, rect.x()),
++                     fury::PerturbRectValue(fury_seed, rect.y()),
++                     fury::PerturbRectValue(fury_seed, rect.width()),
++                     fury::PerturbRectValue(fury_seed, rect.height())));
 +    }
 +  }
-   return result;
- }
- 
-@@ -3213,6 +3229,17 @@ gfx::RectF Element::GetBoundingClientRectNoLifecycleUpdate() const {
++
+   LayoutObject* element_layout_object = GetLayoutObject();
+   DCHECK(element_layout_object);
+   GetDocument().AdjustQuadsForScrollAndAbsoluteZoom(quads,
+@@ -3213,6 +3230,17 @@ gfx::RectF Element::GetBoundingClientRectNoLifecycleUpdate() const {
      return result;
    }
  

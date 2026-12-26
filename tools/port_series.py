@@ -35,10 +35,15 @@ for name in own:
     # A section whose file is not there is left out, said by MISSING, and put elsewhere by an edit.
     parts = re.split(rb'(?m)^(?=--- )', text)
     head, parts = parts[0], parts[1:]
-    kept = []
+    kept, hunks = [], {}
     for part in parts:
         files = re.search(rb'^--- (\S+).*\n\+\+\+ (\S+)', part)
         file = re.sub(r'^[ab]/', '', (files.group(2) if files.group(2) != b'/dev/null' else files.group(1)).decode())
+        options = fixes.EDITS.get((name, file), {})
+        if int(major) <= options.get('instead', 0):
+            # Never given to `patch`: it would find this context in another function, land there and say no more than "fuzz".
+            hunks[file] = [''.join(l[1:] + '\n' for l in h.splitlines() if l.startswith('+')) for h in re.split(r'(?m)^@@ .*\n', part.decode())[1:]]
+            continue
         if files.group(1) == b'/dev/null' or (work / file).exists(): kept.append(part)
     result = subprocess.run(['patch', '-p1', '--ignore-whitespace', '--binary', '-d', str(work), '--no-backup-if-mismatch', '--batch'], input=b''.join(kept), stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     said = result.stdout.decode('utf-8', 'replace')
@@ -48,14 +53,18 @@ for name in own:
     for r in work.rglob('*.orig'): r.unlink()
     done = set()
     for (patch, file), options in fixes.EDITS.items():
-        if patch != name or (file not in rejected and not options.get('always')) or not (work / file).exists(): continue
+        if patch != name or (file not in rejected and file not in hunks and not options.get('always')) or not (work / file).exists(): continue
         lines = (work / file).read_text('utf-8', 'surrogateescape')
         # {ADDED}: the lines the hunk that did not land adds.
         added = ''.join(l[1:] + '\n' for l in rejected.get(file, '').splitlines() if l.startswith('+') and not l.startswith('+++'))
         for was, now in options.get('sub', ()):
             assert was in added, was
             added = added.replace(was, now)
-        options = {**options, 'try': [[(old, new.replace('{ADDED}', added).replace('{INC}', ''.join(l for l in added.splitlines(True) if l.startswith('#include'))).replace('{REST}', ''.join(l for l in added.splitlines(True) if not l.startswith('#include')))) for old, new in edits] for edits in options['try']]}
+        # {H0}, {H1}...: the lines each hunk of a section put by hand adds.
+        def by_hunk(new):
+            for i, h in enumerate(hunks.get(file, ())): new = new.replace('{H%d}' % i, h)
+            return new
+        options = {**options, 'try': [[(old, by_hunk(new).replace('{ADDED}', added).replace('{INC}', ''.join(l for l in added.splitlines(True) if l.startswith('#include'))).replace('{REST}', ''.join(l for l in added.splitlines(True) if not l.startswith('#include')))) for old, new in edits] for edits in options['try']]}
         for edits in options['try']:
             changed = lines; ok = True
             for old, new in edits:
@@ -68,6 +77,8 @@ for name in own:
                 if not ok: break
             if ok:
                 (work / file).write_text(changed, 'utf-8', 'surrogateescape', newline='\n'); done.add(file); break
+    for file in hunks:
+        if file not in done: bad += 1; print('\n######## UNPLACED', major, name, file, '(put by hand only: its anchors are not there)')
     for patch, last, file, was, now in fixes.RENAMES:
         if int(major) > last or patch not in (None, name): continue
         for touched in ([file] if file else sorted({f for f, _ in cs.patch_files(path)})):
