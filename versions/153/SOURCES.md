@@ -19,3 +19,8 @@ here with no failed hunk and no identifier that this version lacks (`tools/check
 - `patches/fury/0906-translate-without-api-key.patch`
 - `patches/fury/0908-extensions-except-keeps-the-rest.patch`
 
+From core 155 (Fury `3d73f83`), laid by `tools/port_series.py 153 153 --take 155:0030,0031 --save`: 153's own canvas noise moved
+opaque pixels anywhere, which a WebGL scene without noise contradicts (verify said so) and a checker called masking.
+
+- `patches/fury/0030-canvas-noise.patch`
+- `patches/fury/0031-webgl-params.patch`

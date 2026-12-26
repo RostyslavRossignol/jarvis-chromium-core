@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""port_series.py <major> <from> [--save]: lays <from>'s own patches (fury, jarvis) over <major>'s sources one by one; a hunk that does not land is
-put by the edits of port_edits.py; what landed with fuzz or by an edit is written again as a clean patch of this version."""
+"""port_series.py <major> <from> [--take <major>:<number>,<number>] [--save]: lays <from>'s own patches (fury, jarvis) over <major>'s sources one by one; a hunk that does not land is
+put by the edits of port_edits.py; what landed with fuzz or by an edit is written again as a clean patch of this version.
+--take: those patches from another core's series instead (153 took 155's noise: port_series.py 153 153 --take 155:0030,0031 --save)."""
 import re, shutil, subprocess, sys
 from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,11 +19,17 @@ git = lambda *a: subprocess.run(['git', '-c', 'core.autocrlf=false', '-c', 'user
 git('init', '-q')
 have, out, bad = set(), {}, 0
 names = [n.relative_to(base).as_posix() for n in cs.read_series(base)]
+taken = {}
+if '--take' in sys.argv:
+    other, numbers = sys.argv[sys.argv.index('--take') + 1].split(':')
+    for number in numbers.split(','):
+        name, = [n for n in names if n.startswith('fury/%s-' % number)]
+        taken[name] = ROOT / 'versions' / other / 'patches' / name
 own = [n for n in names if n.startswith(('fury/', 'jarvis/')) and not re.search(fixes.DROP, n) and not (int(major) <= fixes.GONE.get(n, 0))]
 # The build patches of this version come between; ours are written against the tree without them, as Fury's series is.
 for name in own:
-    text = (base / name).read_bytes().replace(b'\r\n', b'\n')
-    path = base / name
+    path = taken.get(name, base / name)
+    text = path.read_bytes().replace(b'\r\n', b'\n')
     for file, created in cs.patch_files(path):
         if file in have: continue
         have.add(file)
@@ -112,6 +119,9 @@ for name in own:
 print('%s: %d own patches, %d places left' % (major, len(own), bad))
 if save and not bad:
     p = target / 'patches'
+    # Patches of our own that only this version has (151's 0010) stay as they are, after the ported ones.
+    for n in (n.relative_to(p).as_posix() for n in cs.read_series(p)):
+        if n.startswith('jarvis/') and n not in out and n not in names: out[n] = (p / n).read_bytes()
     lic = {f.name: f.read_bytes() for f in (base / 'fury').iterdir() if not f.name.endswith('.patch')}
     for d in ('fury', 'jarvis'): shutil.rmtree(p / d, ignore_errors=True); (p / d).mkdir()
     for n, b in lic.items(): (p / 'fury' / n).write_bytes(b)

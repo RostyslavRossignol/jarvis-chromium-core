@@ -26,7 +26,7 @@ permissions:
 
 concurrency:
   group: build-${{ github.ref }}-${{ inputs.major }}
-  cancel-in-progress: false
+  cancel-in-progress: true  # a tag moved to a newer commit supersedes the build of the older one
 
 jobs:
   resolve:

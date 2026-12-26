@@ -1,20 +1,23 @@
 diff --git a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-index 2f85387..a7a8659 100644
+index 2f85387..54b6451 100644
 --- a/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
 +++ b/third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.cc
-@@ -25,6 +25,11 @@
+@@ -25,6 +25,14 @@
  
  #include "third_party/blink/renderer/modules/webgl/webgl_rendering_context_base.h"
  
 +#include "base/strings/string_number_conversions.h"
 +#include "base/strings/string_split.h"
 +#include "components/fury/fury_config.h"
++#include "third_party/blink/renderer/platform/graphics/fury_flat.h"
 +#include "components/fury/fury_noise.h"
++
++#include <algorithm>
 +
  #include <memory>
  #include <utility>
  
-@@ -3923,10 +3928,136 @@ void WebGLRenderingContextBase::RecordANGLEImplementation() {
+@@ -3923,10 +3931,149 @@ void WebGLRenderingContextBase::RecordANGLEImplementation() {
                              webgl_angle_implementation);
  }
  
@@ -100,7 +103,20 @@ index 2f85387..a7a8659 100644
 +  // the renderer string, and a persona that changes one without the others
 +  // describes a card that has never existed.
 +  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
-+    if (const char* name = FuryFindName(kFuryGlStringParams, pname)) {
++    // UNMASKED_VENDOR_WEBGL and UNMASKED_RENDERER_WEBGL exist only once the
++    // page has enabled WEBGL_debug_renderer_info. Before that, real Chrome
++    // answers null and raises INVALID_ENUM, which is the upstream case below.
++    // Answering the configured string regardless meant two lines of JS told
++    // Fury from Chrome whatever the persona (#16, measured by yxtbikak on
++    // 0.2.16: 258 of 258 readings). So those two fall through until the
++    // extension is on; VENDOR and RENDERER are always readable and keep
++    // answering here.
++    const bool unmasked_without_extension =
++        (pname == WebGLDebugRendererInfo::kUnmaskedRendererWebgl ||
++         pname == WebGLDebugRendererInfo::kUnmaskedVendorWebgl) &&
++        !ExtensionEnabled(kWebGLDebugRendererInfoName);
++    if (const char* name = FuryFindName(kFuryGlStringParams, pname);
++        name && !unmasked_without_extension) {
 +      if (std::optional<std::string> value = config->GetString(
 +              std::string("gpu.webglParams.") + name)) {
 +        return WebGLAny(script_state, String::FromUTF8(*value));
@@ -151,20 +167,29 @@ index 2f85387..a7a8659 100644
    const int kIntZero = 0;
    switch (pname) {
      case GL_ACTIVE_TEXTURE:
-@@ -4501,6 +4632,20 @@ WebGLRenderingContextBase::getSupportedExtensions() {
+@@ -4501,6 +4648,29 @@ WebGLRenderingContextBase::getSupportedExtensions() {
      }
    }
  
 +  // The extension list is driver- and GPU-specific, so it has to move with the
 +  // rest of the persona. Replaced wholesale rather than filtered: a list that is
 +  // a subset of the real driver's would still describe the real driver.
++  //
++  // In the order this context registers its extensions, which is the order
++  // every Chrome reports them in, not the persona's: personas are captured
++  // sorted, and a sorted list is no Chrome's (demo.fingerprint.com's
++  // tampering score fell from 0.49 to 0.28 on the order alone, 23.10.2026).
++  // A name this kind of context never registers is dropped with it --
++  // ANGLE_instanced_arrays is core in WebGL 2, and no WebGL 2 context lists it.
 +  if (const fury::FuryConfig* config = fury::FuryConfig::Get()) {
 +    if (std::optional<std::vector<std::string>> extensions =
 +            config->GetStringList("gpu.webglExtensions")) {
 +      result.clear();
-+      result.reserve(static_cast<wtf_size_t>(extensions->size()));
-+      for (const std::string& name : *extensions) {
-+        result.push_back(String::FromUTF8(name));
++      for (ExtensionTracker* tracker : extensions_) {
++        if (std::find(extensions->begin(), extensions->end(),
++                      tracker->ExtensionName()) != extensions->end()) {
++          result.push_back(tracker->ExtensionName());
++        }
 +      }
 +    }
 +  }
@@ -172,7 +197,7 @@ index 2f85387..a7a8659 100644
    return result;
  }
  
-@@ -5330,6 +5475,33 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
+@@ -5330,6 +5500,42 @@ void WebGLRenderingContextBase::ReadPixelsHelper(GLint x,
            .Record(ukm_params.ukm_recorder);
      }
    }
@@ -192,15 +217,24 @@ index 2f85387..a7a8659 100644
 +    uint64_t seed = 0;
 +    if (fury::GetCanvasNoiseSeed(&seed)) {
 +      const size_t row_bytes = static_cast<size_t>(width) * 4;
-+      fury::ApplyCanvasNoise(
-+          seed,
-+          // SAFETY: the caller sized this buffer for width * height RGBA
-+          // pixels, which ReadPixels has just filled.
-+          UNSAFE_BUFFERS(base::span(static_cast<uint8_t*>(data),
-+                                    row_bytes * static_cast<size_t>(height))),
-+          width, height, row_bytes, x, y,
-+          // GL_RGBA/GL_UNSIGNED_BYTE, which is the condition above.
-+          fury::ChannelOrder::kRGBA);
++      // SAFETY: the caller sized this buffer for width * height RGBA pixels,
++      // which ReadPixels has just filled.
++      base::span<uint8_t> read_back = UNSAFE_BUFFERS(base::span(
++          static_cast<uint8_t*>(data), row_bytes * static_cast<size_t>(height)));
++      // Only coverage at antialiased edges moves. A framebuffer cleared to one
++      // colour reads back as that colour on every GPU -- a solid 16x16 clear
++      // came back with 34 of its 256 pixels moved under the old noise -- and a
++      // smooth-shaded triangle is a ramp a page can check for smoothness:
++      // pixelscan said "Masking detected" with WebGL noise alone and nothing
++      // with 2D noise alone (Windows build box, 29.09.2026).
++      const std::vector<uint8_t> original(read_back.begin(), read_back.end());
++      // Coverage at antialiased edges only; flat areas and shaded interiors
++      // stay exact. See fury_flat.h. The region is its own world: neighbours
++      // outside what was read are not considered.
++      fury_flat::ApplyEdgeNoise(seed, base::span(original), read_back,
++                                row_bytes, x, y, width, height, x, y, width,
++                                height, x + width, y + height, /*bgra=*/false,
++                                /*opaque_blends=*/false);
 +    }
 +  }
  }
