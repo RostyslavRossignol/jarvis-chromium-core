@@ -300,11 +300,26 @@ def main():
     ninja_commandline += ['-C', 'out\\Default', 'chrome']
 
     if args.ci:
-        _run_build_process_timeout(*ninja_commandline, timeout=max(60, deadline - time.monotonic()))
+        _twice(lambda: _run_build_process_timeout(*ninja_commandline, timeout=max(60, deadline - time.monotonic())))
         os.chdir(_ROOT_DIR)
         subprocess.run([sys.executable, 'package.py', core.major], check=True)
     else:
         _run_build_process(*ninja_commandline)
+
+
+def _twice(build):
+    """
+    Runs ninja, and once more if it failed: DevTools' own TypeScript step breaks now and then on a two-core runner (151 on
+    logs.js, 152 on source_map_scopes.js, one try each). ninja goes on from what is built, so a source that really does not
+    compile fails again within minutes. Out of time is not a failure and is passed on at once.
+    """
+    try:
+        build()
+    except _BuildTimeout:
+        raise
+    except (RuntimeError, subprocess.CalledProcessError) as exc:
+        get_logger().warning('The build failed (%s); trying once more', exc)
+        build()
 
 
 def _canary(core, ninja, deadline):
@@ -338,7 +353,7 @@ def _canary(core, ninja, deadline):
             if deadline is None:
                 _run_build_process(*command)
             else:
-                _run_build_process_timeout(*command, timeout=max(60, deadline - time.monotonic()))
+                _twice(lambda: _run_build_process_timeout(*command, timeout=max(60, deadline - time.monotonic())))  # pylint: disable=cell-var-from-loop
         except _BuildTimeout:
             raise
         except (RuntimeError, subprocess.CalledProcessError):
