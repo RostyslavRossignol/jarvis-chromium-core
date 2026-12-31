@@ -1,0 +1,90 @@
+# The setup agent's net, an optional download of Jarvis Browser: the engine and the two model files are taken from their
+# authors, checked against the sha256 in net/release.json, the model is made smaller with the engine's own llama-quantize,
+# and the three files are published as a release -- only if every one of them is, byte for byte, the file that was tried.
+# Nothing of ours is taught into them. A push of net/release.json runs this; a release that is there already is not touched.
+name: net
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [net/release.json]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: net
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Is it published already
+        id: there
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $tag = (Get-Content net/release.json -Raw | ConvertFrom-Json).tag
+          if ($tag -notmatch '^net-[a-z0-9][a-z0-9.-]{0,60}$') { throw "unexpected tag: $tag" }
+          gh release view $tag --repo $env:GITHUB_REPOSITORY --json tagName 2>$null | Out-Null
+          $there = if ($LASTEXITCODE -eq 0) { 'yes' } else { 'no' }
+          "there=$there" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+          Write-Host "::notice title=net::release $tag there already: $there"
+          exit 0
+      - name: The files from their authors
+        if: steps.there.outputs.there == 'no'
+        shell: pwsh
+        run: |
+          $plan = Get-Content net/release.json -Raw | ConvertFrom-Json
+          New-Item -ItemType Directory -Force work, out | Out-Null
+          foreach ($part in 'engine', 'model', 'eyes') {
+            $one = $plan.sources.$part
+            curl.exe -sSL --fail --retry 5 --retry-delay 5 -o "work/$part" $one.url
+            if ($LASTEXITCODE -ne 0) { throw "${part}: curl ended with $LASTEXITCODE" }
+            $size = (Get-Item "work/$part").Length
+            $got = (Get-FileHash "work/$part" -Algorithm SHA256).Hash.ToLower()
+            if ($size -ne $one.size -or $got -ne $one.sha256) { throw "${part}: $size bytes, sha256 $got; pinned $($one.size), $($one.sha256)" }
+            Write-Host "$part $size bytes, sha256 $got"
+          }
+      - name: The model made smaller, and every file checked
+        if: steps.there.outputs.there == 'no'
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          $plan = Get-Content net/release.json -Raw | ConvertFrom-Json
+          Copy-Item work/engine work/engine.zip
+          Expand-Archive work/engine.zip -DestinationPath work/llama
+          $quantize = Get-ChildItem work/llama -Recurse -Filter llama-quantize.exe | Select-Object -First 1
+          Move-Item work/model work/model.gguf
+          & $quantize.FullName --allow-requantize work/model.gguf "out/$($plan.assets.model.name)" $plan.quantize 4 2>&1 | Select-Object -Last 4 | ForEach-Object { "$_" }
+          if ($LASTEXITCODE -ne 0) { throw "llama-quantize ended with $LASTEXITCODE" }
+          Move-Item work/engine "out/$($plan.assets.engine.name)"
+          Move-Item work/eyes "out/$($plan.assets.eyes.name)"
+          $sums = foreach ($part in 'engine', 'model', 'eyes') {
+            $one = $plan.assets.$part
+            $size = (Get-Item "out/$($one.name)").Length
+            $got = (Get-FileHash "out/$($one.name)" -Algorithm SHA256).Hash.ToLower()
+            if ($size -ne $one.size -or $got -ne $one.sha256) {
+              Write-Host "::error title=net::$part is not the file that was tried: $size bytes, sha256 $got"
+              throw "${part}: $size bytes, sha256 $got; pinned $($one.size), $($one.sha256)"
+            }
+            "$got *$($one.name)"
+          }
+          [IO.File]::WriteAllText("$PWD/out/SHA256SUMS.txt", (($sums -join "`n") + "`n"))
+          Get-Content out/SHA256SUMS.txt
+      - name: Publish the release
+        if: steps.there.outputs.there == 'no'
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $plan = Get-Content net/release.json -Raw | ConvertFrom-Json
+          $assets = @(Get-ChildItem out -File | ForEach-Object FullName) + @('net/NOTICE.md', 'net/LICENSE-Apache-2.0.txt', 'net/LICENSE-llama.cpp.txt')
+          gh release create $plan.tag @assets --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --prerelease --title $plan.title --notes-file net/NOTICE.md
+          if ($LASTEXITCODE -ne 0) { throw "gh ended with $LASTEXITCODE" }
+          Write-Host "::notice title=net::release $($plan.tag) published"

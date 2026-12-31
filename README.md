@@ -124,12 +124,19 @@ then.
 - Every series is checked against Google's sources at the version's tag before a build; the own patches' call sites
   have not been compiled anywhere but in CI.
 
+## The setup agent's net
+
+Beside the cores this repository publishes one more optional download of Jarvis Browser: a small net (MAI-UI-2B, Apache-2.0) and the
+engine it runs on (llama.cpp, MIT). `net/release.json` pins where the files come from and what they must be; a push of it runs
+`.github/workflows/net.yml`, which takes them from their authors, makes the model smaller with llama.cpp's own `llama-quantize` and
+publishes the release `net-*` only if every file is byte for byte the one that was tried. `net/NOTICE.md` says what is in it.
+
 ## Licenses
 
 Chromium is BSD-3-Clause (its own `LICENSE`). The Fury patch series is BSD-3-Clause
 (`versions/<major>/patches/fury/LICENSE`, `NOTICE.fury`). The files taken from ungoogled-chromium and
 ungoogled-chromium-windows are BSD-3-Clause (`ungoogled-chromium/LICENSE`, `LICENSE.ungoogled-chromium-windows`) and
-keep their headers. Everything else here is BSD-3-Clause (`LICENSE`). See `NOTICE`.
+keep their headers. The net's files are Apache-2.0 and MIT (`net/`). Everything else here is BSD-3-Clause (`LICENSE`). See `NOTICE`.
 
 "Chrome", "Chromium" and "Widevine" are trademarks of Google LLC. This project is not affiliated with Google, with the
 Fury project or with ungoogled-chromium.

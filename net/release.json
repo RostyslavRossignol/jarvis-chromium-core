@@ -1,0 +1,39 @@
+{
+  "tag": "net-mai-ui-2b-1",
+  "title": "Setup agent's net: MAI-UI-2B (Q4_K_M) with llama.cpp b13743",
+  "quantize": "Q4_K_M",
+  "sources": {
+    "engine": {
+      "url": "https://github.com/ggml-org/llama.cpp/releases/download/b13743/llama-b13743-bin-win-vulkan-x64.zip",
+      "sha256": "d6c64cfcc83d06215347d721d76b2ed865e4ae248b09117bb2a3a469b7450832",
+      "size": 31199890
+    },
+    "model": {
+      "url": "https://huggingface.co/mradermacher/MAI-UI-2B-GGUF/resolve/d5225b4924a14ac6d919fcf8c2673e7be6aef62c/MAI-UI-2B.Q8_0.gguf",
+      "sha256": "957cdf72613d43fe3a4d38daca566ac54a019cb17535bc0ad39beda5f17b9e9e",
+      "size": 1834427872
+    },
+    "eyes": {
+      "url": "https://huggingface.co/mradermacher/MAI-UI-2B-GGUF/resolve/d5225b4924a14ac6d919fcf8c2673e7be6aef62c/MAI-UI-2B.mmproj-f16.gguf",
+      "sha256": "8a6951c3f7708402c6a939e69293a1cf6769c80cb88b92a1f3f1de22bda6adce",
+      "size": 819394848
+    }
+  },
+  "assets": {
+    "engine": {
+      "name": "llama-b13743-bin-win-vulkan-x64.zip",
+      "sha256": "d6c64cfcc83d06215347d721d76b2ed865e4ae248b09117bb2a3a469b7450832",
+      "size": 31199890
+    },
+    "model": {
+      "name": "MAI-UI-2B.Q8_0-to-Q4_K_M.gguf",
+      "sha256": "480b102d8f7ac6a20fd797dd33b227d6ef8ea2f75185cbed2399e5b72d1a4620",
+      "size": 1107416256
+    },
+    "eyes": {
+      "name": "MAI-UI-2B.mmproj-f16.gguf",
+      "sha256": "8a6951c3f7708402c6a939e69293a1cf6769c80cb88b92a1f3f1de22bda6adce",
+      "size": 819394848
+    }
+  }
+}

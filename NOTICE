@@ -26,5 +26,8 @@ Third-party material included here:
 4. build.py and package.py -- adapted from ungoogled-chromium-windows (BSD-3-Clause); both keep the original
    copyright line and say what was changed.
 
+5. The releases named net-* (not the repository) carry files of llama.cpp (MIT) and of MAI-UI-2B (Apache-2.0), the model
+   requantized; see net/NOTICE.md, net/LICENSE-llama.cpp.txt and net/LICENSE-Apache-2.0.txt.
+
 Chromium itself is Copyright The Chromium Authors, BSD-3-Clause; its third-party components carry their own licences,
 listed in the tarball.
